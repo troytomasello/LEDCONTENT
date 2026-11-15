@@ -9,6 +9,7 @@ TEST = "test" in FLAGS
 POOLS = "nopools" not in FLAGS
 CLASSIC = "classic" in FLAGS
 FIXED = "fixed" in FLAGS
+ROTATE = "rotate" in FLAGS   # ceiling: render as a strip, write it rotated 90 deg CCW into the 960 x 5760 canvas
 BIG = "big" in FLAGS
 NB_OVERRIDE = int([f.split('=')[1] for f in FLAGS if f.startswith('nb=')][0]) if any(f.startswith('nb=') for f in FLAGS) else 0
 SEED = int([f.split("=")[1] for f in FLAGS if f.startswith("seed=")][0]) if any(f.startswith("seed=") for f in FLAGS) else 42
@@ -85,7 +86,8 @@ LIGHT = np.array([-.35, -.62, .70], np.float32); LIGHT /= np.linalg.norm(LIGHT)
 HALF = LIGHT + np.array([0, 0, 1], np.float32); HALF /= np.linalg.norm(HALF)
 vgrad = (yy / H)[..., None]
 BG = BG_TOP * (1 - vgrad ** 1.6) + BG_BOT * vgrad ** 1.6
-DITH = ((np.random.default_rng(3).random((H, W, 1)) - .5) / 255 * 1.5).astype(np.float32)
+from enc10 import hevc10, dither10, to16
+DITH = dither10(H, W)
 
 
 def frame(t):
@@ -112,7 +114,7 @@ def frame(t):
     img = img + gk * (.35 * g1 * (1 - .6 * m[..., None]) + .30 * g2)
     kk = .82
     img = np.where(img > kk, kk + .11 * np.tanh((img - kk) / .11), img) + DITH
-    return (np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)
+    return to16(img)
 
 
 if TEST:
@@ -123,10 +125,12 @@ if TEST:
     sys.exit()
 
 tmp = OUT + ".tmp.mp4"
-e = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
-                      "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14" if W * H > 1.5e6 else "18",
-                      "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
+ow, oh = (H, W) if ROTATE else (W, H)
+e = hevc10(ow, oh, FPS, tmp)
 for t in range(L):
-    e.stdin.write(frame(t).tobytes())
+    fr = frame(t)
+    if ROTATE: fr = np.ascontiguousarray(cv2.rotate(fr, cv2.ROTATE_90_COUNTERCLOCKWISE))
+    e.stdin.write(fr.tobytes())
+    if t % 240 == 0: print(t, flush=True)
 e.stdin.close(); assert e.wait() == 0
 os.rename(tmp, OUT); print("DONE")

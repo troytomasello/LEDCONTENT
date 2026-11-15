@@ -1,6 +1,6 @@
 # Retro 70s Space Party: LED Content (handoff notes)
 
-Everything a new chat needs to pick this project up. Last updated 2026-11-13.
+Everything a new chat needs to pick this project up. Last updated 2026-11-14.
 
 > **2026-11-13: the client dropped screen C (house right, 1728 × 576).** Don't make content for it. The active package is **A (upstage), B (house left) and the ceiling**. C's files were removed from the repo (they remain in the git history).
 
@@ -20,7 +20,7 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-13.
   - Render the full master only after the preview is approved. (Once a look is approved, rendering every screen at once is fine.)
 - **Loop length:** every loop is exactly **24 s** and seamless.
 - **Frame rate:** **60 fps** for masters (1440 frames). Previews are 30 fps.
-- **Operator format:** the disguise operator wants **ProRes**. Masters stay small H.264 (CRF 14) in the repo, and Troy converts locally with `scripts/make_prores.sh` (ProRes 422 HQ; pass `2` for plain 422). ProRes 4444 is only needed for transparency, such as the scenic overlay; a PNG with alpha is fine for stills.
+- **Operator format (updated 2026-11-14):** the disguise operator wants **H.265 10-bit** instead of ProRes. Masters are rendered straight from the float pipeline to HEVC Main 10, 4:2:0, BT.709 limited range, 60 fps, 1 s closed GOPs, tagged hvc1 (`scripts/enc10.py`: libx265 preset fast, CRF 14, aq-mode 3, 10-bit dither). No conversion is needed on Troy's side. Use 4:2:2 only if the operator asks, since hardware decode support is limited.
 - **Size limits:** GitHub refuses single files over 100 MB. Keep masters under about 95 MB (raise CRF slightly if needed).
 - **Naming:** `LOOK_SCREEN_WxH_vNN_24s_60fps.mp4`.
 - **Communication:** Troy wants honest assessments. He rejected weak results directly ("not cutting it"), so be candid about limits.
@@ -58,16 +58,19 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-13.
   - background (.17, .12, .30) to (.30, .25, .58)
 - **Pillars of Creation:** ESA/Hubble heic1501a, CC BY 4.0. Credit **"NASA, ESA/Hubble and the Hubble Heritage Team"**. Hi-res source is in `source/`.
 
-## 5. Current deliverables (all 24 s, 60 fps, in `masters/`)
+## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
-| Nebula drift v04 | B, ceiling | `nebula_drift/` | Slow parallax drift (4–18 px/s), churning clouds, sub-pixel twinkling stars, 6 s crossfade at the loop point. The ceiling has no edge darkening. Approved. |
-| Lava neon v03 | A, B, ceiling | `lava_neon/` | Glowing neon wax with no shine. Blob size scales with screen height. Ceiling has no pools. Approved. |
-| Lava classic v04 big | A, B, ceiling | `lava_classic/` | Red/orange on blue. Blob radius 150–250 px, the same physical size everywhere, about 60–70% coverage. B uses 8 blobs. Approved ("looks great"). |
+| Nebula drift (B v05, ceiling v03) | B, ceiling | `nebula_drift/` | Slow parallax drift (4–18 px/s), churning clouds, sub-pixel twinkling stars, 6 s crossfade at the loop point. The ceiling has no edge darkening. Approved. |
+| Lava neon v04 | A, B, ceiling | `lava_neon/` | Glowing neon wax with no shine. Blob size scales with screen height. Ceiling has no pools. Approved. |
+| Lava classic v05 big | A, B, ceiling | `lava_classic/` | Red/orange on blue. Blob radius 150–250 px, the same physical size everywhere, about 60–70% coverage. B uses 8 blobs. Approved ("looks great"). |
 | Pillars still v02 | A | `stills/` | Regraded Pillars at 3840 × 1536, sides extended with matching nebula. The 4300 × 1720 oversized plate is also there. |
-| Pillars from Flow clip v01 | A | `pillars_flow_30fps/` | From Troy's 8 s Flow clip: push-in removed, slowed 3.4×, stars replaced. Still 30 fps and 720p; redo from a 4K Flow export at 60 fps. |
+| Pillars from Flow clip v01 | A | `pillars_flow_30fps/` | From Troy's 8 s Flow clip: push-in removed, slowed 3.4×, stars replaced. Still 30 fps, 720p, 8-bit H.264; redo from a 4K Flow export at 60 fps in H.265 10-bit. |
 
-Previews of everything are in `previews/`. The old 30 fps masters were removed but remain in the git history.
+- **Sizes:** the full H.265 set is about 101 MB, and the largest file is 44 MB (ceiling nebula).
+- **Previews:** the files in `previews/` (H.264, 30 fps) still match these looks.
+- **Old versions:** the earlier 30 fps and 8-bit H.264 masters were removed but remain in the git history.
+- **Keyframe pulsing (measured 2026-11-14):** at each 1 s keyframe the encoder changes fine grain by about 0.6 of an 8-bit level, against about 0.16 between ordinary frames. That's normal codec behaviour and below visibility; the old H.264 masters were worse (about 0.9). Encoder settings meant to fix it, such as tune grain or flat I/P/B quality, made no difference.
 
 ## 6. What was tried and rejected (don't repeat)
 - **Pillars loop v01:** slow camera float plus a small warp. Rejected as "just moved the position".
@@ -98,25 +101,24 @@ Previews of everything are in `previews/`. The old 30 fps masters were removed b
 - **Claude, once he sends it:**
   - chroma-key the window into a clean mask
   - fit to 3840 × 1536 and soften hotspots
-  - deliver the plate and mask as separate layers (PNG with alpha, or ProRes 4444)
+  - deliver the plate and mask as separate layers (PNG with alpha; check with the operator how they want alpha video, since H.265 10-bit has no alpha in most players)
   - composite over a nebula or Pillars loop for a preview
 
-### Converting for disguise
-- **Windows (Troy):** install ffmpeg once with `winget install --id Gyan.FFmpeg -e` in PowerShell, then double-click `MAKE_PRORES.bat`, which must sit in the folder that contains `masters`. It's self-contained; `scripts/make_prores.ps1` is an optional PowerShell version.
-- **Mac/Linux:** run `bash scripts/make_prores.sh`.
-- Output goes to `./prores/`, and files already converted are skipped.
-- ProRes 422 HQ size at 60 fps: about 3.6 GB per 24 s for A, about 1.4 GB for B, about 3.2 GB for the ceiling. Roughly 20 GB for everything.
+### Delivery format
+- **Current:** H.265 10-bit masters straight from the renderers (see section 2). Download them from `masters/` and hand them over as they are.
+- **No longer needed:** the ProRes tools (`MAKE_PRORES.bat`, `scripts/make_prores.ps1`, `scripts/make_prores.sh`) stay in the repo in case the operator switches back. They now read H.265 too.
 
 ## 8. Scripts (`scripts/`, run from any folder; output goes to `$LED_OUT`, default `./out`)
 | Script | What it does | Key settings |
 |---|---|---|
 | `render2.py` | Nebula drift for B, written in chunks | `python3 render2.py full LO HI` writes `partB_LO.mp4` (it also writes a `partC_LO.mp4` for the dropped screen C; ignore or delete it); join them with the ffmpeg concat demuxer. `test N` renders a test frame. `FPS=60`, `LOOP_S=24`, `XF_S=6`. |
 | `render_ceiling.py` | Ceiling nebula, 960 × 5760 | Same chunk interface. Renders a 5760 × 960 strip and rotates it 90° counter-clockwise. |
-| `lava.py` | Lava for any size | `lava.py OUT W H [seed=N] [nopools] [classic] [fixed] [big] [nb=N] [test]`. The ceiling is rendered as a `5760 960 ... nopools` strip, then `ffmpeg -vf transpose=2`. |
+| `lava.py` | Lava for any size | `lava.py OUT W H [seed=N] [nopools] [classic] [fixed] [big] [nb=N] [rotate] [test]`. Ceiling: `5760 960 ... nopools rotate` renders the strip and writes it rotated into the 960 × 5760 canvas (no re-encode). |
 | `grade.py` / `widefill.py` | Pillars regrade and nebula-extended wide plate | `grade.py SRC OUT_SQ OUT_WIDE PALETTE_NPY TW TH` |
 | `pillars_flow.py` / `porthole.py` | Rejected procedural Pillars loops | Kept for reference. |
 | `flowloop.py` | Flow clip to loop | See section 7. |
-| `make_prores.sh` | Batch ProRes conversion | |
+| `enc10.py` | Shared H.265 10-bit encoder used by `render2.py`, `render_ceiling.py` and `lava.py` | Renderers send 16-bit RGB frames. |
+| `make_prores.sh` / `make_prores.ps1` | Batch ProRes conversion (no longer needed) | |
 
 **Seeds and flags used:**
 - Nebula: fixed inside the scripts.
@@ -129,6 +131,8 @@ Previews of everything are in `previews/`. The old 30 fps masters were removed b
 - Lava ceiling: about 25 minutes.
 - B: 5–15 minutes.
 - Run two jobs in parallel with `xargs -P 2`.
+- H.265 encoding adds about 30% to render time. A full re-render of the 8 masters takes about 2.5–3 hours.
+- **Memory (7 GB):** run at most 2 heavy jobs at once (an upstage or ceiling render uses about 2.5 GB with its encoder). Never load big decoded test clips alongside renders; that got renders killed on 2026-11-14. Don't let a job runner's file pattern match its own script.
 - Python gotcha: multiplying float32 arrays by `np.cos(...)` scalars promotes them to float64, which makes renders about 2.5× slower. Wrap those scalars in `float()`.
 
 ## 9. Open items and ideas
@@ -137,7 +141,7 @@ Previews of everything are in `previews/`. The old 30 fps masters were removed b
 3. **Confirm with the operator:**
    - ceiling orientation, and 150 vs 140 tiles
    - pixel pitch per surface
-   - ProRes 422 vs 422 HQ
+   - whether H.265 10-bit 4:2:0 is right (vs 4:2:2), and how they want alpha for the overlay
 4. **Warp-speed full-room idea:** one 3D star tunnel rendered per surface so the streaks continue across all screens and the ceiling. Needs screen geometry from C4D (OBJ/FBX) and the ceiling map. Alternative: one 360° equirectangular loop that disguise maps spatially.
 5. **Possible next steps:**
    - an After Effects `.jsx` setup (layered Turbulent Displace with Cycle Evolution, exact comps, render queue)

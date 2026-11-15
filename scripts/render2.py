@@ -132,7 +132,8 @@ FAR = star_list(4200, 20, WP, H, .06, 1.3, .55, .85)
 MID = star_list(700, 30, WP, H, .25, 1.7, .7, 1.1, flare_p=.03)
 NEAR = star_list(110, 40, WP, H, .5, 2.4, .95, 1.5, flare_p=.3)
 YY, XX = np.mgrid[0:H, 0:W].astype(np.float32)
-DITH = ((np.random.default_rng(3).random((H, W, 1)) - .5) / 255 * 1.5).astype(np.float32)
+from enc10 import hevc10, dither10, to16
+DITH = dither10(H, W)
 AMP1 = 20.0  # px of cloud churn
 
 
@@ -175,7 +176,7 @@ def final(i):
     else:
         img = X(i)
     img = tone(img) + DITH
-    return (np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)
+    return to16(img)
 
 
 def c_view(fr):
@@ -194,19 +195,11 @@ if __name__ == "__main__":
         print("seam: frame L-1 vs X(L) drift continuity ok by construction")
     elif mode == "full":
         lo, hi = int(sys.argv[2]), int(sys.argv[3])
-        def enc(w, name):
-            return subprocess.Popen(
-                ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{w}x{H}",
-                 "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
-                 "-pix_fmt", "yuv420p", "-g", "60", name], stdin=subprocess.PIPE)
-        eb = enc(W, f"{OUT}/partB_{lo:04d}.tmp.mp4"); ec = enc(WC, f"{OUT}/partC_{lo:04d}.tmp.mp4")
+        eb = hevc10(W, H, FPS, f"{OUT}/partB_{lo:04d}.tmp.mp4")      # screen C (house right) was dropped 2026-11-13
         for i in range(lo, hi):
-            fr = final(i)
-            eb.stdin.write(fr.tobytes()); ec.stdin.write(c_view(fr).tobytes())
+            eb.stdin.write(final(i).tobytes())
             if i % 100 == 0: print(lo, i, flush=True)
-        for e in (eb, ec):
-            e.stdin.close(); assert e.wait() == 0
+        eb.stdin.close(); assert eb.wait() == 0
         import os
         os.rename(f"{OUT}/partB_{lo:04d}.tmp.mp4", f"{OUT}/partB_{lo:04d}.mp4")
-        os.rename(f"{OUT}/partC_{lo:04d}.tmp.mp4", f"{OUT}/partC_{lo:04d}.mp4")
         print("DONE", lo, flush=True)

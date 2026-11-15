@@ -132,7 +132,8 @@ FAR = star_list(7000, 20, WP, H, .06, 1.3, .55, .85)
 MID = star_list(1150, 30, WP, H, .25, 1.7, .7, 1.1, flare_p=.03)
 NEAR = star_list(180, 40, WP, H, .5, 2.4, .95, 1.5, flare_p=.3)
 YY, XX = np.mgrid[0:H, 0:W].astype(np.float32)
-DITH = ((np.random.default_rng(3).random((H, W, 1)) - .5) / 255 * 1.5).astype(np.float32)
+from enc10 import hevc10, dither10, to16
+DITH = dither10(H, W)
 AMP1 = 20.0  # px of cloud churn
 
 
@@ -175,7 +176,7 @@ def final(i):
     else:
         img = X(i)
     img = tone(img) + DITH
-    return (np.clip(img, 0, 1) * 255 + .5).astype(np.uint8)
+    return to16(img)
 
 
 def c_view(fr):
@@ -194,9 +195,7 @@ if __name__ == "__main__":
     else:
         lo, hi = int(sys.argv[2]), int(sys.argv[3])
         tmp = f"{OUT}/ceil_{lo:04d}.tmp.mp4"
-        e = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "960x5760",
-                              "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "14",
-                              "-pix_fmt", "yuv420p", "-g", "60", tmp], stdin=subprocess.PIPE)
+        e = hevc10(960, 5760, FPS, tmp)
         for i in range(lo, hi):
             e.stdin.write(canvas(final(i)).tobytes())
             if i % 60 == 0: print(lo, i, flush=True)
