@@ -142,6 +142,7 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-14.
    - ceiling orientation, and 150 vs 140 tiles
    - pixel pitch per surface
    - whether H.265 10-bit 4:2:0 is right (vs 4:2:2), and how they want alpha for the overlay
+   - **frame rate:** the operator floated 30 fps on 2026-11-14, but Troy chose to **stay at 60 fps for now**. If 30 is confirmed, the options are to re-render at 30 fps (about 1.5 h, cleanest; set `FPS` in `render2.py`, `render_ceiling.py` and `lava.py`) or to keep every other frame of the 60 fps masters (about 20 min, gives the same frames since all motion is periodic, with one extra encode generation).
 4. **Warp-speed full-room idea:** one 3D star tunnel rendered per surface so the streaks continue across all screens and the ceiling. Needs screen geometry from C4D (OBJ/FBX) and the ceiling map. Alternative: one 360° equirectangular loop that disguise maps spatially.
 5. **Possible next steps:**
    - an After Effects `.jsx` setup (layered Turbulent Displace with Cycle Evolution, exact comps, render queue)
