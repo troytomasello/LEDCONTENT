@@ -31,10 +31,10 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-30.
 | A | Upstage viewscreen, behind the DJ | 3840 × 1536 (2.5:1) | The DJ booth covers the lower centre. |
 | B | Long porthole window, house left | 3648 × 576 | Framed by a portal facade. |
 | ~~C~~ | ~~Short porthole window, house right~~ | ~~1728 × 576~~ | **Dropped by the client 2026-11-13. Not in the package.** |
-| Ceiling | 960 × 5760 canvas | 5 columns × 30 tiles of 192 × 192 px | Troy said 28 panels × 5 rows = 140 tiles, but the map shows 150 slots; to confirm. |
+| Ceiling | **2160 × 3840 canvas (map v2, 2026-11-30)** | 5 strips (FHL, CHL, Center, CHR, FHR), each 192 px wide × 4800 px long (25 tiles) | On the canvas each strip is split in two: the **downstage piece** (192 × 3840) at x = 192·i, y = 0, and the **upstage piece** (192 × 960) at x = 960 + 192·i, y = 0. The rest is unused/black. Raster: `source/ceiling_pixelmap_v2_2160x3840.png`; code: `scripts/ceiling_map.py`. Replaces the old 960 × 5760 map. |
 
 - The LED floor was cut.
-- **Ceiling assumption:** each canvas column is one row of panels running the length of the room, and the canvas top is upstage (to confirm). Content drifts down the canvas, away from the DJ.
+- **Ceiling (map v2):** content is made as a *physical* image (960 × 4800: x = strip FHL→FHR, y = distance from the upstage end), then packed into the canvas. Assumption to confirm with the operator: canvas row 1 is the upstage end of both pieces, and the upstage piece continues straight into the downstage one. Test pattern: `stills/CEILING_map_v2_test_pattern_2160x3840.png` (tiles numbered 1–25 per strip).
 - **Pixel pitch:** assumed equal on every screen, which the classic lava's "same physical size" relies on. To confirm.
 
 ## 4. Look direction and palette
@@ -61,15 +61,16 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-30.
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
-| Nebula drift (B v05, ceiling v03) | B, ceiling | `nebula_drift/` | Slow parallax drift (4–18 px/s), churning clouds, sub-pixel twinkling stars, 6 s crossfade at the loop point. The ceiling has no edge darkening. Approved. |
-| Lava neon v04 | A, B, ceiling | `lava_neon/` | Glowing neon wax with no shine. Blob size scales with screen height. Ceiling has no pools. Approved. |
-| Lava classic v05 big | A, B, ceiling | `lava_classic/` | Red/orange on blue. Blob radius 150–250 px, the same physical size everywhere, about 60–70% coverage. B uses 8 blobs. Approved ("looks great"). |
+| Nebula drift (B v05, ceiling v04 on map v2) | B, ceiling | `nebula_drift/` | Slow parallax drift (4–18 px/s), churning clouds, sub-pixel twinkling stars, 6 s crossfade at the loop point. The ceiling has no edge darkening. Approved. |
+| Lava neon v04 (ceiling v05 on map v2) | A, B, ceiling | `lava_neon/` | Glowing neon wax with no shine. Blob size scales with screen height. Ceiling has no pools. Approved. |
+| Lava classic v05 big (ceiling v06 on map v2) | A, B, ceiling | `lava_classic/` | Red/orange on blue. Blob radius 150–250 px, the same physical size everywhere, about 60–70% coverage. B uses 8 blobs. Approved ("looks great"). |
 | Star flow v01 (preview only) | A first, then all screens | `previews/` | Troy's Gemini star-field image (`source/starfield_nebula_bg_2576x1029.jpg`, 2.5:1) as a nearly still backdrop with gentle cloud churn (9 px at 4K, none on the image's own stars), plus a procedural 3D star field drifting slowly toward camera. Depth wraps once per 24 s, so the loop is seamless with no blend. Typical star speed is about 55 px/s at 4K. `scripts/starflow.py`. **A preview approved ("looks good").** |
-| Star flow B lateral v01 (preview only) | B | `previews/` | Same backdrop (a centred horizontal band of the image, upscaled about 1.4×) and the same star style. Stars glide right to left at the main screen's speed (median about 55 px/s at full res, 38–190 by depth) and density (about 330 visible). Each star lives exactly one 24 s loop (2 s fade in and out) so the loop is seamless with no repeating pattern. Flag: `lateral`. Awaiting feedback. |
+| Star flow B lateral v02 (preview only) | B | `previews/` | Same backdrop (a centred horizontal band of the image, upscaled about 1.4×) and the same star style. Stars glide right to left at **half** the main screen's speed (Troy: matched speed felt 2× too fast on the side screen), so `speed=0.5`: median about 28 px/s at full res, 19–95 by depth and density (about 330 visible). Each star lives exactly one 24 s loop (2 s fade in and out) so the loop is seamless with no repeating pattern. Flag: `lateral`. Awaiting feedback. |
 | Pillars still v02 | A | `stills/` | Regraded Pillars at 3840 × 1536, sides extended with matching nebula. The 4300 × 1720 oversized plate is also there. |
 | Pillars from Flow clip v01 | A | `pillars_flow_30fps/` | From Troy's 8 s Flow clip: push-in removed, slowed 3.4×, stars replaced. Still 30 fps, 720p, 8-bit H.264; redo from a 4K Flow export at 60 fps in H.265 10-bit. |
 
-- **Sizes:** the full H.265 set is about 101 MB, and the largest file is 44 MB (ceiling nebula).
+- **Sizes:** the full H.265 set is about 90 MB, and the largest file is 34 MB (ceiling nebula).
+- **Ceiling files (2026-11-30):** repacked into the 2160 × 3840 map v2 canvas from the previous 960 × 5760 renders. Each strip uses the first 4800 px (upstage end), with one extra 10-bit encode generation (verified: placement difference 0.06–0.11 levels). The old 960 × 5760 files are in the git history.
 - **Previews:** the files in `previews/` (H.264, 30 fps) still match these looks.
 - **Old versions:** the earlier 30 fps and 8-bit H.264 masters were removed but remain in the git history.
 - **Keyframe pulsing (measured 2026-11-14):** at each 1 s keyframe the encoder changes fine grain by about 0.6 of an 8-bit level, against about 0.16 between ordinary frames. That's normal codec behaviour and below visibility; the old H.264 masters were worse (about 0.9). Encoder settings meant to fix it, such as tune grain or flat I/P/B quality, made no difference.
@@ -117,6 +118,7 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-30.
 | `render_ceiling.py` | Ceiling nebula, 960 × 5760 | Same chunk interface. Renders a 5760 × 960 strip and rotates it 90° counter-clockwise. |
 | `lava.py` | Lava for any size | `lava.py OUT W H [seed=N] [nopools] [classic] [fixed] [big] [nb=N] [rotate] [test]`. Ceiling: `5760 960 ... nopools rotate` renders the strip and writes it rotated into the 960 × 5760 canvas (no re-encode). |
 | `grade.py` / `widefill.py` | Pillars regrade and nebula-extended wide plate | `grade.py SRC OUT_SQ OUT_WIDE PALETTE_NPY TW TH` |
+| `ceiling_map.py` / `repack_ceiling.py` | Ceiling map v2: pack a physical 960 × 4800 image or video into the 2160 × 3840 canvas | `repack_ceiling.py IN OUT` (IN = 960 wide, ≥4800 tall, top = upstage; uses the first 4800 rows). |
 | `starflow.py` | Star flow over a background image | `starflow.py BG OUT W H [fps=60] [preview] [test] [speed=1.0] [count=1.0] [lateral] [pxscale=N]`. `lateral` = right to left (side screens). For a preview of a side screen, pass `pxscale=1280/3648` so stars keep their full-res proportions. Without `preview` it writes an H.265 10-bit master. For other screens, crop or extend the background to fit. |
 | `pillars_flow.py` / `porthole.py` | Rejected procedural Pillars loops | Kept for reference. |
 | `flowloop.py` | Flow clip to loop | See section 7. |
