@@ -15,15 +15,20 @@ FL = args[4:]
 opt = lambda k, d: type(d)([f.split("=")[1] for f in FL if f.startswith(k + "=")][0]) if any(f.startswith(k + "=") for f in FL) else d
 FPS = opt("fps", 60); SPEED = opt("speed", 1.0); COUNT = opt("count", 1.0)
 PREVIEW, TEST = "preview" in FL, "test" in FL
+LATERAL = "lateral" in FL        # side screens: stars glide right->left instead of toward camera
+PXS = opt("pxscale", 0.0)        # px constants scale; 0 = W/3840 (main screen). Side previews pass their own.
 sys.path.insert(0, HERE)
 from enc10 import hevc10, dither10, to16
 
 L = 24 * FPS                                 # 24 s loop
-s = W / 3840.0                               # px constants are written for the 3840-wide main screen
+s = PXS if PXS else W / 3840.0             # px constants are written for full-res pixels (main screen pitch)
 rng = np.random.default_rng(7)
 
 # ---- backdrop: the supplied image, with very gentle periodic cloud churn ---------------------------
 img = cv2.cvtColor(cv2.imread(BG), cv2.COLOR_BGR2RGB).astype(np.float32) / 255
+if W / H > img.shape[1] / img.shape[0] * 1.05:          # much wider target (side strip): use a centred horizontal band
+    bh = int(round(img.shape[1] * H / W)); y0 = (img.shape[0] - bh) // 2
+    img = img[y0:y0 + bh]
 plate = cv2.resize(img, (W, H), interpolation=cv2.INTER_AREA if img.shape[1] > W else cv2.INTER_LANCZOS4)
 Lum = plate @ np.array([.3, .55, .15], np.float32)
 # keep the image's own stars from wobbling: no churn on small bright points
@@ -64,6 +69,28 @@ def stars_at(t):
     sig = np.maximum(np.clip(.6 * size * near ** .7, .6, 3.6) * s, .6)     # px; >=0.6 so tiny stars never shimmer
     return dict(x=px, y=py, b=b, s=sig, tint=tint, k=tw_k, ph=tw_ph, amp=tw_a, flare=flare & (near > 2.2))
 
+
+# ---- lateral variant: each star lives exactly one loop (fade in, glide left, fade out) => seamless, no tiling
+if LATERAL:
+    NL = int(480 * COUNT)                               # same star density as the main screen
+    zl = rng.uniform(2.0, 10.0, NL)
+    vl = 385.0 * s / zl                                  # px/s: ~38 (far) .. 190 (near); median ~55 at full res, matching the main screen
+    off = rng.uniform(0, 1, NL)
+    yl = rng.uniform(-.02, 1.02, NL) * H
+    xl0 = rng.uniform(0, 1, NL) * (W + vl * 24) + 4 * s  # start so the whole glide can overlap the screen
+    nl = 10.0 / zl                                       # 1 (far) .. 5 (near)
+    brl = (.25 + 1.0 * rng.random(NL) ** 3); szl = rng.uniform(.65, 1.0, NL)
+    tl = tints[rng.integers(len(tints), size=NL)]
+    kl = rng.integers(2, 7, NL); pl = rng.uniform(0, 2 * np.pi, NL); al = rng.uniform(0, .3, NL)
+    fll = (rng.random(NL) < .015) & (nl > 2.2)
+
+    def stars_at(t):
+        phi = (t / L + off) % 1.0
+        x = xl0 - vl * phi * 24.0
+        fade = ss(0, .08, phi) * ss(1, .92, phi)
+        b = brl * nl ** 1.15 * .30 * fade
+        sig = np.maximum(np.clip(.6 * szl * nl ** .7, .6, 3.6) * s, .6)
+        return dict(x=x, y=yl, b=b, s=sig, tint=tl, k=kl, ph=pl, amp=al, flare=fll)
 
 DITH = dither10(H, W)
 
