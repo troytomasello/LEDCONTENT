@@ -100,16 +100,37 @@ if LATERAL:
 
 # ---- warp: speed profile + streaks (only active with the "warp" flag) -------------------------------------
 if WARP:
-    WRAPS = opt("wraps", 60)                    # star-flow loops travelled during the clip (sets the peak speed)
-    RAMP = opt("ramp", 5.0)                     # seconds to accelerate / decelerate
+    # Event versions (2026-11-30): set the hold at full speed, the ramps, the peak speed and how it ends.
+    #   tail=return : starts AND ends exactly on the star flow loop frame (cloud churn and twinkle are held still
+    #                 during the clip so their phase matches; stars travel a whole number of loops)
+    #   tail=black  : starts on the star flow loop frame, decelerates while fading to black
+    HOLD = opt("hold", 14.0)                    # seconds at full speed
+    RAMP = opt("ramp", 5.0)                     # seconds to accelerate (and to decelerate)
+    PEAK = opt("peak", 85.0)                    # target peak speed, x the star flow speed
+    TAIL = opt("tail", "return")
     SHUT = opt("shutter", 2.5)                  # streak length in frames of motion
-    tt = np.arange(L) / FPS
-    bump = ss(0, RAMP, tt) * ss(24.0, 24.0 - RAMP, tt)
+    REF = 85.0                                  # speed that counts as "full warp" for colour / backdrop / extra streaks
+    NCLIP = int(round((2 * RAMP + HOLD) * FPS))
+    T = NCLIP / FPS
+    tt = np.arange(NCLIP) / FPS
+    bump = ss(0, RAMP, tt) * ss(T, T - RAMP, tt)
     gshape = 80.0 ** bump - 1                   # exponential ramp: speed multiplies steadily, feels like acceleration
-    cfac = (24.0 * WRAPS - 24.0) / (gshape.sum() / FPS)
+    G = gshape.sum() / FPS
+    if TAIL == "return":
+        WRAPS = max(1, int(round((T + (PEAK - 1) / 79.0 * G) / 24.0)))
+        if 24.0 * WRAPS <= T: WRAPS += 1
+        cfac = (24.0 * WRAPS - T) / G           # exact: total travel = whole loops, so every star lands back home
+        TCLK = np.zeros(NCLIP)                  # churn / twinkle clock held at the loop frame
+        FADE = np.ones(NCLIP)
+    else:
+        WRAPS = None
+        cfac = (PEAK - 1) / 79.0
+        TCLK = np.arange(NCLIP, dtype=float)    # real time (nothing to return to)
+        FADE = 1 - ss(T - RAMP, T - .25, tt)    # fade to black while decelerating; last 0.25 s pure black
     MULT = 1 + cfac * gshape                    # speed multiplier per frame; 1 at both ends
-    U = np.concatenate([[0.0], np.cumsum(MULT / FPS)[:-1]])   # travel; U after the last frame = 24*WRAPS = loop point
-    WW = np.clip(np.log(MULT) / np.log(MULT.max()), 0, 1)     # warp amount 0..1 for colour / backdrop / extra streaks
+    U = np.concatenate([[0.0], np.cumsum(MULT / FPS)[:-1]])
+    WW = np.clip(np.log(MULT) / np.log(REF), 0, 1)              # warp amount 0..1 (partial below full warp)
+    print(f"warp: {T:.2f} s, peak {MULT.max():.1f}x, warp amount max {WW.max():.2f}, loops travelled {U[-1] + MULT[-1] / FPS:.3f} (/24), tail={TAIL}", flush=True)
     WPAL = np.array([[1, 1, 1], [.55, .8, 1], [.25, .95, .9], [.35, .55, 1], [.82, .95, 1]], np.float32)
     wr = np.random.default_rng(1234)            # separate generator: star flow stars are untouched
     if LATERAL:
@@ -190,7 +211,7 @@ DITH = dither10(H, W)
 
 
 def frame(t):
-    ph = 2 * np.pi * t / L
+    ph = 2 * np.pi * (TCLK[t] if WARP else t) / L
     c, sn = float(np.cos(ph)), float(np.sin(ph))
     dx = AMP * cmask * (wf[0] * c + wf[1] * sn)
     dy = AMP * .7 * cmask * (wf[2] * c + wf[3] * sn)
@@ -224,13 +245,14 @@ def frame(t):
                  amp=np.zeros(len(b)), flare=np.zeros(len(b), bool))
         splat(out, X, hx.copy(), ph, K=13)
         out = out + streaks(u, du, w)
-    return tone(out) + DITH
+    return np.clip(tone(out) + DITH, 0, None) * float(FADE[t])
 
 
+NOUT = NCLIP if WARP else L
 if TEST:
-    for t in (0, L // 3, L - 1):
+    for t in (0, NOUT // 3, NOUT - 1):
         cv2.imwrite(OUTF.replace(".mp4", f"_{t:04d}.png"), cv2.cvtColor((np.clip(frame(t), 0, 1) * 255 + .5).astype(np.uint8), cv2.COLOR_RGB2BGR))
-    a, b, c2 = frame(L - 1), frame(0), frame(1)
+    a, b, c2 = frame(NOUT - 1), frame(0), frame(1)
     print("seam %.4f normal %.4f" % (np.abs(a - b).mean(), np.abs(b - c2).mean())); sys.exit()
 
 tmp = OUTF + ".tmp.mp4"
@@ -239,7 +261,7 @@ if PREVIEW:
     e = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                           "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                           "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
-    for t in range(L):
+    for t in range(NOUT):
         fr = frame(t)
         if FLIPX: fr = fr[:, ::-1]
         e.stdin.write(np.ascontiguousarray((np.clip(fr, 0, 1) * 255 + .5).astype(np.uint8)).tobytes())
@@ -247,13 +269,13 @@ elif CEILMAP:
     from ceiling_map import pack, CW, CH
     assert (W, H) == (4800, 960), "ceilingmap expects the physical strip size 4800 960"
     e = hevc10(CW, CH, FPS, tmp)
-    for t in range(L):
+    for t in range(NOUT):
         fr = np.ascontiguousarray(cv2.rotate(frame(t), cv2.ROTATE_90_COUNTERCLOCKWISE))   # 960 x 4800, top = upstage, stars move down
         e.stdin.write(to16(pack(fr)).tobytes())
         if t % 240 == 0: print(t, flush=True)
 else:
     e = hevc10(W, H, FPS, tmp)
-    for t in range(L):
+    for t in range(NOUT):
         e.stdin.write(to16(frame(t)).tobytes())
         if t % 240 == 0: print(t, flush=True)
 e.stdin.close(); assert e.wait() == 0
