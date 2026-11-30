@@ -16,6 +16,8 @@ opt = lambda k, d: type(d)([f.split("=")[1] for f in FL if f.startswith(k + "=")
 FPS = opt("fps", 60); SPEED = opt("speed", 1.0); COUNT = opt("count", 1.0)
 PREVIEW, TEST = "preview" in FL, "test" in FL
 LATERAL = "lateral" in FL        # side screens: stars glide right->left instead of toward camera
+CEILMAP = "ceilingmap" in FL    # master for the ceiling: render the 4800 x 960 strip, rotate (stars move downstage), pack into the 2160 x 3840 map
+FLIPX = "flipx" in FL            # preview only: mirror horizontally (e.g. put the DJ end of a ceiling strip on the left)
 PXS = opt("pxscale", 0.0)        # px constants scale; 0 = W/3840 (main screen). Side previews pass their own.
 sys.path.insert(0, HERE)
 from enc10 import hevc10, dither10, to16
@@ -120,7 +122,17 @@ if PREVIEW:
                           "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                           "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
     for t in range(L):
-        e.stdin.write((np.clip(frame(t), 0, 1) * 255 + .5).astype(np.uint8).tobytes())
+        fr = frame(t)
+        if FLIPX: fr = fr[:, ::-1]
+        e.stdin.write(np.ascontiguousarray((np.clip(fr, 0, 1) * 255 + .5).astype(np.uint8)).tobytes())
+elif CEILMAP:
+    from ceiling_map import pack, CW, CH
+    assert (W, H) == (4800, 960), "ceilingmap expects the physical strip size 4800 960"
+    e = hevc10(CW, CH, FPS, tmp)
+    for t in range(L):
+        fr = np.ascontiguousarray(cv2.rotate(frame(t), cv2.ROTATE_90_COUNTERCLOCKWISE))   # 960 x 4800, top = upstage, stars move down
+        e.stdin.write(to16(pack(fr)).tobytes())
+        if t % 240 == 0: print(t, flush=True)
 else:
     e = hevc10(W, H, FPS, tmp)
     for t in range(L):
