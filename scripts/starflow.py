@@ -74,7 +74,7 @@ def stars_at(t):
 if LATERAL:
     NL = int(480 * COUNT)                               # same star density as the main screen
     zl = rng.uniform(2.0, 10.0, NL)
-    vl = 385.0 * s / zl                                  # px/s: ~38 (far) .. 190 (near); median ~55 at full res, matching the main screen
+    vl = 385.0 * SPEED * s / zl                                  # px/s: ~38 (far) .. 190 (near); median ~55 at full res, matching the main screen
     off = rng.uniform(0, 1, NL)
     yl = rng.uniform(-.02, 1.02, NL) * H
     xl0 = rng.uniform(0, 1, NL) * (W + vl * 24) + 4 * s  # start so the whole glide can overlap the screen
