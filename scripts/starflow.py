@@ -16,6 +16,7 @@ opt = lambda k, d: type(d)([f.split("=")[1] for f in FL if f.startswith(k + "=")
 FPS = opt("fps", 60); SPEED = opt("speed", 1.0); COUNT = opt("count", 1.0)
 PREVIEW, TEST = "preview" in FL, "test" in FL
 LATERAL = "lateral" in FL        # side screens: stars glide right->left instead of toward camera
+WARP = "warp" in FL              # warp-speed transition clip: starts and ends exactly on the star flow loop frame
 CEILMAP = "ceilingmap" in FL    # master for the ceiling: render the 4800 x 960 strip, rotate (stars move downstage), pack into the 2160 x 3840 map
 FLIPX = "flipx" in FL            # preview only: mirror horizontally (e.g. put the DJ end of a ceiling strip on the left)
 PXS = opt("pxscale", 0.0)        # px constants scale; 0 = W/3840 (main screen). Side previews pass their own.
@@ -61,8 +62,9 @@ tw_k = rng.integers(2, 7, N); tw_ph = rng.uniform(0, 2 * np.pi, N); tw_a = rng.u
 flare = rng.random(N) < .015
 
 
-def stars_at(t):
-    z = ZN + (z0 - ZN - V * (t / FPS)) % D
+def stars_at(t, u=None):
+    u = t / FPS if u is None else u
+    z = ZN + (z0 - ZN - V * u) % D
     px = W / 2 + F * sx0 / z
     py = H / 2 + F * sy0 / z
     near = ZF / z                                       # 1 at the far plane, ~7.5 at the near plane
@@ -86,13 +88,103 @@ if LATERAL:
     kl = rng.integers(2, 7, NL); pl = rng.uniform(0, 2 * np.pi, NL); al = rng.uniform(0, .3, NL)
     fll = (rng.random(NL) < .015) & (nl > 2.2)
 
-    def stars_at(t):
-        phi = (t / L + off) % 1.0
+    def stars_at(t, u=None):
+        u = t / FPS if u is None else u
+        phi = (u / 24.0 + off) % 1.0
         x = xl0 - vl * phi * 24.0
         fade = ss(0, .08, phi) * ss(1, .92, phi)
         b = brl * nl ** 1.15 * .30 * fade
         sig = np.maximum(np.clip(.6 * szl * nl ** .7, .6, 3.6) * s, .6)
         return dict(x=x, y=yl, b=b, s=sig, tint=tl, k=kl, ph=pl, amp=al, flare=fll)
+
+
+# ---- warp: speed profile + streaks (only active with the "warp" flag) -------------------------------------
+if WARP:
+    WRAPS = opt("wraps", 60)                    # star-flow loops travelled during the clip (sets the peak speed)
+    RAMP = opt("ramp", 5.0)                     # seconds to accelerate / decelerate
+    SHUT = opt("shutter", 2.5)                  # streak length in frames of motion
+    tt = np.arange(L) / FPS
+    bump = ss(0, RAMP, tt) * ss(24.0, 24.0 - RAMP, tt)
+    gshape = 80.0 ** bump - 1                   # exponential ramp: speed multiplies steadily, feels like acceleration
+    cfac = (24.0 * WRAPS - 24.0) / (gshape.sum() / FPS)
+    MULT = 1 + cfac * gshape                    # speed multiplier per frame; 1 at both ends
+    U = np.concatenate([[0.0], np.cumsum(MULT / FPS)[:-1]])   # travel; U after the last frame = 24*WRAPS = loop point
+    WW = np.clip(np.log(MULT) / np.log(MULT.max()), 0, 1)     # warp amount 0..1 for colour / backdrop / extra streaks
+    WPAL = np.array([[1, 1, 1], [.55, .8, 1], [.25, .95, .9], [.35, .55, 1], [.82, .95, 1]], np.float32)
+    wr = np.random.default_rng(1234)            # separate generator: star flow stars are untouched
+    if LATERAL:
+        NX = int(NL * 1.2)
+        xz = wr.uniform(2.0, 10.0, NX); xv = 385.0 * SPEED * s / xz; xoff = wr.uniform(0, 1, NX)
+        xy = wr.uniform(-.02, 1.02, NX) * H; xx0 = wr.uniform(0, 1, NX) * (W + xv * 24) + 4 * s
+        xn = 10.0 / xz; xbr = .25 + 1.0 * wr.random(NX) ** 3; xsz = wr.uniform(.65, 1.0, NX)
+        WT_main = WPAL[wr.integers(len(WPAL), size=NL)]
+    else:
+        NX = N
+        xz0 = wr.uniform(ZN, ZF, NX); xsx = wr.uniform(-xr, xr, NX) * ZF; xsy = wr.uniform(-yr, yr, NX) * ZF
+        xbr = .25 + 1.0 * wr.random(NX) ** 3; xsz = wr.uniform(.65, 1.0, NX)
+        WT_main = WPAL[wr.integers(len(WPAL), size=N)]
+    WT_x = WPAL[wr.integers(len(WPAL), size=NX)]
+    TINT_MAIN = tl if LATERAL else tint
+
+    def model(u, du, extra):
+        """Head position/brightness of every star at travel u, plus a sampler along its trail (k = 0 head .. 1 tail)."""
+        if not LATERAL:
+            z0_, sx_, sy_, br_, sz_ = (xz0, xsx, xsy, xbr, xsz) if extra else (z0, sx0, sy0, bright, size)
+            z = ZN + (z0_ - ZN - V * u) % D
+            near = ZF / z
+            b = br_ * near ** 1.15 * .30 * ss(ZF, ZF - 2.5, z) * ss(ZN, ZN + 1.2, z)
+            sig = np.maximum(np.clip(.6 * sz_ * near ** .7, .6, 3.6) * s, .6)
+            kmax = np.clip((ZF - z) / max(V * du, 1e-9), 0, 1)          # trail can't reach past the far plane
+            def pos(k, i):
+                zs = z[i] + V * du * k
+                return W / 2 + F * sx_[i] / zs, H / 2 + F * sy_[i] / zs
+            return W / 2 + F * sx_ / z, H / 2 + F * sy_ / z, b, sig, kmax, pos
+        z_, v_, off_, y_, x0_, n_, br_, sz_ = (xz, xv, xoff, xy, xx0, xn, xbr, xsz) if extra else (zl, vl, off, yl, xl0, nl, brl, szl)
+        phi = (u / 24.0 + off_) % 1.0
+        b = br_ * n_ ** 1.15 * .30 * ss(0, .08, phi) * ss(1, .92, phi)
+        sig = np.maximum(np.clip(.6 * sz_ * n_ ** .7, .6, 3.6) * s, .6)
+        kmax = np.clip(phi * 24.0 / max(du, 1e-9), 0, 1)                 # trail can't reach back before the star's birth
+        def pos(k, i):
+            return x0_[i] - v_[i] * 24.0 * (phi[i] - du * k / 24.0), y_[i]
+        return x0_ - v_ * 24.0 * phi, y_, b, sig, kmax, pos
+
+    def bsplat(acc, xs, ys, wgt, col):
+        x0i = np.floor(xs).astype(np.int64); y0i = np.floor(ys).astype(np.int64)
+        fx = (xs - x0i).astype(np.float32); fy = (ys - y0i).astype(np.float32)
+        for ddx, ddy, ww in ((0, 0, (1 - fx) * (1 - fy)), (1, 0, fx * (1 - fy)), (0, 1, (1 - fx) * fy), (1, 1, fx * fy)):
+            xi, yi = x0i + ddx, y0i + ddy
+            ok = (xi >= 0) & (xi < W) & (yi >= 0) & (yi < H)
+            flat = (yi * W + xi)[ok]; wv = (wgt * ww)[ok]
+            for c in range(3):
+                acc[c] += np.bincount(flat, wv * col[ok, c], minlength=H * W)
+
+    def streaks(u, du, w):
+        acc = [np.zeros(H * W, np.float64) for _ in range(3)]
+        for extra in (False, True):
+            hx, hy, b, sig, kmax, pos = model(u, du, extra)
+            amp = b * (w ** 1.3 if extra else 1.0)
+            idx = np.arange(len(b))
+            tx, ty = pos(kmax, idx)
+            ln = np.hypot(tx - hx, ty - hy)
+            keep = (amp > .002) & (ln > .5) & (np.maximum(hx, tx) > -2) & (np.minimum(hx, tx) < W + 2) \
+                   & (np.maximum(hy, ty) > -2) & (np.minimum(hy, ty) < H + 2)
+            idx = idx[keep]
+            if not len(idx): continue
+            n = np.clip(np.ceil(ln[idx] / .8), 1, 2500).astype(np.int64)
+            rep = np.repeat(idx, n)
+            j = np.arange(n.sum()) - np.repeat(np.cumsum(n) - n, n)
+            frac = (j + .5) / np.repeat(n, n)
+            xs, ys = pos(frac * kmax[rep], rep)
+            wgt = amp[rep] * (1 - frac) ** 1.3 * .8 * np.minimum(1.0, ln[rep] / 3.0)
+            base = (TINT_MAIN if not extra else WT_x)[rep]
+            col = base * (1 - w) + (WT_main if not extra else WT_x)[rep] * w
+            bsplat(acc, xs, ys, wgt, col.astype(np.float32))
+        lay = np.stack([a.reshape(H, W) for a in acc], -1).astype(np.float32)
+        lay = cv2.GaussianBlur(lay, (0, 0), max(.5, .7 * s))
+        return lay + .55 * cv2.GaussianBlur(lay, (0, 0), 1 + 5 * s)
+
+    RR = np.hypot((xx - W / 2) / (H * .55), (yy - H / 2) / (H * .55))
+    CGLOW = np.exp(-RR ** 2)[..., None] * np.array([.75, .9, 1.0], np.float32)
 
 DITH = dither10(H, W)
 
@@ -103,10 +195,36 @@ def frame(t):
     dx = AMP * cmask * (wf[0] * c + wf[1] * sn)
     dy = AMP * .7 * cmask * (wf[2] * c + wf[3] * sn)
     out = cv2.remap(plate, xx + dx, yy + dy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
-    S = stars_at(t)
+    if not WARP:
+        S = stars_at(t)
+        splat(out, S, S["x"].copy(), ph, K=13)
+        return tone(out) + DITH
+    u, w = float(U[t]), float(WW[t]); du = (float(MULT[t]) - 1) * SHUT / FPS
+    if w > 0:                                                   # backdrop: motion blur, dim and cool toward blue
+        if LATERAL:
+            k = int(1 + 70 * s * w * 4)
+            blur = cv2.blur(out, (k, 1))
+        else:
+            blur = np.zeros_like(out)
+            for zf in range(8):                                  # radial zoom blur, zooming IN so edges stay filled
+                sc = 1 + .012 * zf * w
+                M = np.float32([[sc, 0, W / 2 * (1 - sc)], [0, sc, H / 2 * (1 - sc)]])
+                blur += cv2.warpAffine(out, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT) / 8
+        out = out * (1 - w) + blur * w
+        lum = (out @ np.array([.3, .55, .15], np.float32))[..., None]
+        out = out * (1 - .6 * w) + lum * np.array([.35, .62, 1.0], np.float32) * (.45 * w)
+        if not LATERAL:
+            out = out + CGLOW * (.22 * w ** 1.5)
+    S = stars_at(t, u)
+    S["tint"] = (S["tint"] * (1 - w) + WT_main * w).astype(np.float32)
     splat(out, S, S["x"].copy(), ph, K=13)
-    out = tone(out) + DITH
-    return out
+    if w > 0:
+        hx, hy, b, sig, kmax, pos = model(u, du, True)
+        X = dict(x=hx, y=hy, b=b * w ** 1.3, s=sig, tint=WT_x, k=np.full(len(b), 3), ph=np.zeros(len(b)),
+                 amp=np.zeros(len(b)), flare=np.zeros(len(b), bool))
+        splat(out, X, hx.copy(), ph, K=13)
+        out = out + streaks(u, du, w)
+    return tone(out) + DITH
 
 
 if TEST:
