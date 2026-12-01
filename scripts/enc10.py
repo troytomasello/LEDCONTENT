@@ -8,14 +8,15 @@ CRF = "14"          # visually lossless for this content; ~70 MB max per 24 s ma
 PRESET = "fast"
 
 
-def hevc10(w, h, fps, path):
+def hevc10(w, h, fps, path, maxrate_kbps=0):
+    vbv = f":vbv-maxrate={maxrate_kbps}:vbv-bufsize={2 * maxrate_kbps}" if maxrate_kbps else ""
     return subprocess.Popen(
         ["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb48le", "-s", f"{w}x{h}",
          "-r", str(fps), "-i", "-",
          "-vf", "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int+bicubic,format=yuv420p10le",
          "-c:v", "libx265", "-preset", PRESET, "-crf", CRF,
-         "-x265-params", "log-level=error:aq-mode=3:keyint=60:min-keyint=60:no-open-gop=1:"
-                         "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited",
+         "-x265-params", "log-level=error:aq-mode=3:keyint=60:min-keyint=60:no-open-gop=1:frame-threads=2:"
+                         "colorprim=bt709:transfer=bt709:colormatrix=bt709:range=limited" + vbv,
          "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
          "-tag:v", "hvc1", "-movflags", "+faststart", path], stdin=subprocess.PIPE)
 

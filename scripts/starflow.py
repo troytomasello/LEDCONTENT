@@ -19,7 +19,8 @@ LATERAL = "lateral" in FL        # side screens: stars glide right->left instead
 WARP = "warp" in FL              # warp-speed transition clip: starts and ends exactly on the star flow loop frame
 CEILMAP = "ceilingmap" in FL    # master for the ceiling: render the 4800 x 960 strip, rotate (stars move downstage), pack into the 2160 x 3840 map
 FLIPX = "flipx" in FL            # preview only: mirror horizontally (e.g. put the DJ end of a ceiling strip on the left)
-PXS = opt("pxscale", 0.0)        # px constants scale; 0 = W/3840 (main screen). Side previews pass their own.
+PXS = opt("pxscale", 0.0)
+MAXRATE = opt("maxrate", 0)      # kbps ceiling for the H.265 master (warp: keeps files < 100 MB)        # px constants scale; 0 = W/3840 (main screen). Side previews pass their own.
 sys.path.insert(0, HERE)
 from enc10 import hevc10, dither10, to16
 
@@ -105,20 +106,21 @@ if WARP:
     #                 during the clip so their phase matches; stars travel a whole number of loops)
     #   tail=black  : starts on the star flow loop frame, decelerates while fading to black
     HOLD = opt("hold", 14.0)                    # seconds at full speed
-    RAMP = opt("ramp", 5.0)                     # seconds to accelerate (and to decelerate)
+    RAMP = opt("ramp", 5.0)                     # seconds to accelerate
+    ROUT = opt("rampout", RAMP)                 # seconds to decelerate (longer = more gradual)
     PEAK = opt("peak", 85.0)                    # target peak speed, x the star flow speed
     TAIL = opt("tail", "return")
     SHUT = opt("shutter", 2.5)                  # streak length in frames of motion
     REF = 85.0                                  # speed that counts as "full warp" for colour / backdrop / extra streaks
-    NCLIP = int(round((2 * RAMP + HOLD) * FPS))
+    NCLIP = int(round((RAMP + HOLD + ROUT) * FPS))
     T = NCLIP / FPS
     tt = np.arange(NCLIP) / FPS
-    bump = ss(0, RAMP, tt) * ss(T, T - RAMP, tt)
+    bump = ss(0, RAMP, tt) * ss(T, T - ROUT, tt)
     gshape = 80.0 ** bump - 1                   # exponential ramp: speed multiplies steadily, feels like acceleration
     G = gshape.sum() / FPS
     if TAIL == "return":
-        WRAPS = max(1, int(round((T + (PEAK - 1) / 79.0 * G) / 24.0)))
-        if 24.0 * WRAPS <= T: WRAPS += 1
+        ks = [k for k in range(1, 400) if 24.0 * k > T]
+        WRAPS = min(ks, key=lambda k: abs(1 + 79.0 * (24.0 * k - T) / G - PEAK))   # whole loops giving the closest peak
         cfac = (24.0 * WRAPS - T) / G           # exact: total travel = whole loops, so every star lands back home
         TCLK = np.zeros(NCLIP)                  # churn / twinkle clock held at the loop frame
         FADE = np.ones(NCLIP)
@@ -126,7 +128,7 @@ if WARP:
         WRAPS = None
         cfac = (PEAK - 1) / 79.0
         TCLK = np.arange(NCLIP, dtype=float)    # real time (nothing to return to)
-        FADE = 1 - ss(T - RAMP, T - .25, tt)    # fade to black while decelerating; last 0.25 s pure black
+        FADE = 1 - ss(T - ROUT, T - .25, tt)    # fade to black while decelerating; last 0.25 s pure black
     MULT = 1 + cfac * gshape                    # speed multiplier per frame; 1 at both ends
     U = np.concatenate([[0.0], np.cumsum(MULT / FPS)[:-1]])
     WW = np.clip(np.log(MULT) / np.log(REF), 0, 1)              # warp amount 0..1 (partial below full warp)
@@ -249,6 +251,7 @@ def frame(t):
 
 
 NOUT = NCLIP if WARP else L
+LO, HI = opt("lo", 0), opt("hi", 0) or NOUT   # render a frame range (chunked masters survive restarts)
 if TEST:
     for t in (0, NOUT // 3, NOUT - 1):
         cv2.imwrite(OUTF.replace(".mp4", f"_{t:04d}.png"), cv2.cvtColor((np.clip(frame(t), 0, 1) * 255 + .5).astype(np.uint8), cv2.COLOR_RGB2BGR))
@@ -261,21 +264,21 @@ if PREVIEW:
     e = subprocess.Popen(["ffmpeg", "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
                           "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
                           "-pix_fmt", "yuv420p", "-movflags", "+faststart", tmp], stdin=subprocess.PIPE)
-    for t in range(NOUT):
+    for t in range(LO, HI):
         fr = frame(t)
         if FLIPX: fr = fr[:, ::-1]
         e.stdin.write(np.ascontiguousarray((np.clip(fr, 0, 1) * 255 + .5).astype(np.uint8)).tobytes())
 elif CEILMAP:
     from ceiling_map import pack, CW, CH
     assert (W, H) == (4800, 960), "ceilingmap expects the physical strip size 4800 960"
-    e = hevc10(CW, CH, FPS, tmp)
-    for t in range(NOUT):
+    e = hevc10(CW, CH, FPS, tmp, MAXRATE)
+    for t in range(LO, HI):
         fr = np.ascontiguousarray(cv2.rotate(frame(t), cv2.ROTATE_90_COUNTERCLOCKWISE))   # 960 x 4800, top = upstage, stars move down
         e.stdin.write(to16(pack(fr)).tobytes())
         if t % 240 == 0: print(t, flush=True)
 else:
-    e = hevc10(W, H, FPS, tmp)
-    for t in range(NOUT):
+    e = hevc10(W, H, FPS, tmp, MAXRATE)
+    for t in range(LO, HI):
         e.stdin.write(to16(frame(t)).tobytes())
         if t % 240 == 0: print(t, flush=True)
 e.stdin.close(); assert e.wait() == 0
