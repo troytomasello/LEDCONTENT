@@ -6,6 +6,30 @@ Everything a new chat needs to pick this project up. Last updated 2026-11-30.
 
 ---
 
+## 0. Event content checklist (2026-12-01)
+Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](https://claude.ai/artifact/WqGq65ErSRH4v8izJGwWVX) (a claude.ai doc). Keep the two in step.
+**Not in the event package:** lava (neon and classic), the Pillars of Creation and the nebula drift were cut from the show. Their files stay in the repo for reference only.
+
+**Background loops (Claude), done:** 60 fps, H.265 10-bit, in `masters/star_flow` and `masters/warp`.
+- [x] Star flow: main screen, house left, ceiling (24 s loops)
+- [x] Warp V1: main screen, house left, ceiling (8.5 s, returns to star flow)
+- [x] Warp V2: main screen, house left, ceiling (9.55 s, returns to star flow)
+- [x] Warp Full: main screen, house left, ceiling (18 s, fades to black)
+
+**Helm overlays (Troy):** main screen only, ProRes 4444 with alpha, played as their own layer in disguise.
+- [ ] Helm Loop Alpha – Basic Loop
+- [ ] Helm Loop Alpha – People Loop 1
+- [ ] Helm Loop Alpha – People Loop 2
+- [ ] Helm Loop Alpha – People Warp Speed (18 s, matched to Warp Full; cabin blackout 13 s → 17.75 s, done with AE Exposure, not Opacity)
+
+**Checks for each helm overlay:** 3840 × 1536, 60 fps (24 fps AI clips → interpolate in Topaz first, then key); transparent window (tested over a red solid); seamless loop; exported as .mov with the background layer hidden.
+
+**Confirm with the operator:**
+- [ ] Ceiling orientation: row 1 of each canvas piece is the upstage end
+- [ ] Alpha type for the helm overlays: straight or premultiplied
+- [ ] Formats: H.265 10-bit for backgrounds, ProRes 4444 for overlays
+- [ ] Cueing: warp clips start exactly at the end of a 24 s star flow cycle; after V1/V2 resume star flow from frame 1; Warp Full and People Warp Speed start together; all screens switch together
+
 ## 1. The project
 - **Event:** a space-station party themed on 70s retro NASA and Austin Powers. There's a DJ, and the AV is run by a disguise media server.
 - **Client ask:** several looks, each mostly loops, for every LED surface.
