@@ -22,6 +22,11 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - [x] Fast Warp V2: main screen, house left, ceiling (9.55 s, fast → fast)
 - [x] Fast Warp Full: main screen, house left, ceiling (18 s, fast → black)
 
+**Easter-egg overlays (Claude):** one-shot clips on their own layer over the star flow, cloud on black (Add or Screen blend).
+- [ ] Nebula ring fly-through (34 s): v01 preview sent 2026-12-02, awaiting Troy's notes (`previews/NEBULA_RING_v01_allscreens_PREVIEW.mp4`)
+- [ ] Nebula ring masters: main screen, house left, ceiling (after approval)
+- [ ] Confirm with the operator: blend mode for overlays on black (Add or Screen) or alpha
+
 **Helm overlays (Troy):** main screen only, ProRes 4444 with alpha, played as their own layer in disguise.
 - [ ] Helm Loop Alpha – Basic Loop
 - [ ] Helm Loop Alpha – People Loop 1
@@ -112,6 +117,17 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 ### 4d. File transfer
 - The repo is the delivery point for masters. The Google Drive connector can only send files up to about 3 MB, so it can't move masters; Troy downloads from GitHub instead. A "LED Content Masters" folder exists in Drive but is empty.
 
+### 4e. Easter-egg overlays (started 2026-12-02)
+- **Idea (Troy):** small surprises laid over the star flow. First one: a "tunnel" nebula ring that starts far away on the main screen, grows until it overtakes it, then passes over the ceiling and house left.
+- **Nebula ring v01 (preview only, not yet approved):** `scripts/nebula_ring.py`. Troy's brief: about 24 s to arrive, very wispy, several layers of depth for a tunnel feel, peachy orange, gentle rotation.
+  - 8 procedural wispy rings (log-polar noise textures, 8192 texels around, mip-mapped), 1.1 s apart, each turning 1.3–2.8°/s the same way. True perspective (size ∝ 1 / time to arrival), so it moves in step with the stars.
+  - Timing: the leading ring's hole clears the corners of A at 24 s (`T_ARRIVE`); the rest of the tunnel streams past until about 31 s; clip is 34 s. `GAP` (2 s) sets how small it starts (about 14% of A's width) versus how sudden the final rush is.
+  - **One 3D scene, three windows:** every surface is drawn from one assumed viewer (centre line, 6000 px downstage of A), so cloud leaving the top of A continues on the ceiling and cloud leaving the left of A continues on B (right to left). The room geometry in `GEO` is **assumed** (ceiling at the top edge of A with strips touching, house-left wall 2400 px off centre); replace with real C4D numbers if Troy sends them.
+  - Output is premultiplied cloud on black, meant for an Add or Screen layer in disguise (no alpha needed, stays H.265 10-bit). `alpha` flag writes a matte as a second file if the operator wants true alpha.
+  - Preview: `nebula_ring.py OUT allscreens BG_A BG_B BG_CEIL` (screen-blended over the star flow previews; about 5.5 min). Measured: mean brightness of A peaks at 0.32 (24.7 s), brightest pixels about 0.81, no flashes.
+  - Masters not rendered. Usage: `nebula_ring.py OUT A 3840 1536`, `... B 3648 576`, `... CEILMAP 960 4800` (packs map v2). Expect a long render at full res (not yet timed); set `RING_CACHE=dir` to reuse the ring textures.
+- **Photoshop route (if Troy makes his own ring):** 8K square, 16-bit; build the ring from a horizontally tiling cloud strip with Filter › Distort › Polar Coordinates; soft S-curve alpha multiplied by cloud noise; keep colour under transparent areas; hole about 55–60% of the diameter.
+
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
@@ -179,6 +195,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 | `starflow.py` | Star flow over a background image, plus warp | `starflow.py BG OUT W H [fps=60] [preview] [test] [speed=1.0] [count=1.0] [lateral] [pxscale=N] [base=N] [warp hold= ramp= rampout= peak= tail=return/black from=N to=N shutter=] [maxrate=kbps] [lo= hi=]`. `lateral` = right to left (side screens). `base=N` = fast star flow at N× (whole number); `from=`/`to=` = warp start and end speeds (default 1 = normal). `ceilingmap` = ceiling master packed into map v2; `flipx` = mirror a preview. For a preview of a side screen, pass `pxscale=1280/3648` so stars keep their full-res proportions. Without `preview` it writes an H.265 10-bit master. For other screens, crop or extend the background to fit. |
 | `pillars_flow.py` / `porthole.py` | Rejected procedural Pillars loops | Kept for reference. |
 | `flowloop.py` | Flow clip to loop | See section 7. |
+| `nebula_ring.py` | Nebula ring fly-through overlay for A, B and the ceiling (section 4e) | `nebula_ring.py OUT A/B/CEIL/CEILMAP W H [preview] [test times=..] [alpha]`, or `OUT allscreens BG_A BG_B BG_CEIL` for the review comp. Timing and assumed room geometry are constants at the top. |
 | `enc10.py` | Shared H.265 10-bit encoder used by `render2.py`, `render_ceiling.py` and `lava.py` | Renderers send 16-bit RGB frames. |
 | `make_prores.sh` / `make_prores.ps1` | Batch ProRes conversion (no longer needed) | |
 
@@ -207,7 +224,9 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
    - whether H.265 10-bit 4:2:0 is right (vs 4:2:2), and how they want alpha for the overlay
    - **frame rate:** the operator floated 30 fps on 2026-11-14, but Troy chose to **stay at 60 fps for now**. If 30 is confirmed, the options are to re-render at 30 fps (about 1.5 h, cleanest; set `FPS` in `render2.py`, `render_ceiling.py` and `lava.py`) or to keep every other frame of the 60 fps masters (about 20 min, gives the same frames since all motion is periodic, with one extra encode generation).
 4. **Warp-speed full-room idea:** one 3D star tunnel rendered per surface so the streaks continue across all screens and the ceiling. Needs screen geometry from C4D (OBJ/FBX) and the ceiling map. Alternative: one 360° equirectangular loop that disguise maps spatially.
-5. **Possible next steps:**
+5. **Nebula ring overlay:** waiting on Troy's notes on the v01 preview (speed of the build, wispiness, colour, tunnel length, how it crosses the ceiling and house left). Then masters. Real room geometry would improve the hand-off between screens.
+6. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
+7. **Possible next steps:**
    - an After Effects `.jsx` setup (layered Turbulent Displace with Cycle Evolution, exact comps, render queue)
    - a GLSL shader for TouchDesigner or Notch for live fractal clouds
    - Notch running live on disguise as an "infinite" option
