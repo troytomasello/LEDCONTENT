@@ -24,7 +24,7 @@ T_ARRIVE = 24.0      # s: the leading ring's hole has opened past the corners of
 GAP = 2.0            # s between that moment and the leading ring reaching the viewer. Smaller = starts smaller, rushes more at the end
 NLAYER = 8           # rings in the tunnel
 SPACING = 1.1        # s between rings
-CLIP_S = 34.0        # clip length
+CLIP_S = 39.0        # clip length (the slowed ceiling / house-left pass ends about 37 s)
 FADE_IN = 2.5        # s
 KEEP = 8.0           # s: the last KEEP seconds of each ring's approach are true perspective, as approved in v01
 KZ = 3.0             # s: before that, the distance grows exponentially into the past, so the ring emerges from a speck
@@ -34,6 +34,29 @@ KZ = 3.0             # s: before that, the distance grows exponentially into the
 def dist(r):
     """Warped time-to-arrival: r for r <= KEEP, then exponential (slope 1 at KEEP)."""
     return r if r <= KEEP else KEEP + KZ * (np.exp((r - KEEP) / KZ) - 1)
+
+
+# ---------------- ceiling and house left: a slower pass (v04, Troy 2026-12-02) ---------------------------------
+# The ceiling is about 60 ft long, so the pass along it should take longer than the rush on A. Both side surfaces
+# are "linearised strips": position along the strip -> viewing angle chosen so the ring's hole edge moves at constant
+# speed, and they watch the tunnel on a clock that slows by SIDE_SLOW once a ring's hole leaves A's top edge.
+# Until then they see exactly what A's top edge sees, so the cloud hands over seamlessly.
+SIDE_SLOW = 1.8      # x slower than the physical rate: the hole edge crosses the 4800 px ceiling in about 5 * 1.8 = 9 s
+SIDE_EASE = 1.5      # s (ring clock) over which the slowdown eases in
+R_END = 0.4          # ring clock (s) at which the hole edge reaches the downstage end of the ceiling
+B_START = 1 / 8      # house left begins at this fraction of the ceiling (its upstage end lines up with that point)
+_rr = np.linspace(-40.0, 40.0, 160001)
+
+
+def _side_table(r0):
+    gp = 1 / SIDE_SLOW + (1 - 1 / SIDE_SLOW) * ss(r0 - SIDE_EASE, r0, _rr)
+    g = np.cumsum(gp) * (_rr[1] - _rr[0])
+    return g - np.interp(r0, _rr, g) + r0      # g(r0) = r0, slope 1 above r0
+
+
+def side_dist(r):
+    """Ring clock for the ceiling and house left (same as A until the hole leaves A's top edge)."""
+    return dist(r) if r >= R0 else float(np.interp(r, _rr, SIDE_G))
 # ---------------- geometry (assumed) -------------------------------------------------------------------
 GEO = dict(
     viewer_z=6000.0,     # viewer on the centre line, this far downstage of A (back of the room, so every sweep runs one way)
@@ -46,6 +69,9 @@ GEO = dict(
 A_W, A_H = 3840.0, 1536.0
 B_W, B_H = 3648.0, 576.0
 C_L, C_W = 4800.0, 960.0
+Q_TOP = (A_H / 2) / GEO["viewer_z"]                  # viewing angle of A's top edge (centre)
+TAU = GAP * np.hypot(A_W / 2, A_H / 2) / GEO["viewer_z"]
+R0 = TAU / Q_TOP                                     # ring clock when the leading ring's hole leaves A's top edge (~5.4 s)
 # ---------------- ring shape -----------------------------------------------------------------------------
 # Ring source: procedural (default) or Troy's images on black: images=a.jpg,b.jpg,c.jpg (any flag position)
 IMAGES = [a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("images=")]
@@ -163,6 +189,9 @@ def mips(tex):
 PAD = 4
 
 
+SIDE_G = _side_table(R0)
+
+
 # ---------------- surfaces: world position of every pixel ------------------------------------------------
 def surface(name, W, H):
     """Returns static per-pixel maps for a surface drawn at W x H."""
@@ -186,6 +215,14 @@ def surface(name, W, H):
     rho = np.hypot(x, y)
     dz = GEO["viewer_z"] - z
     q = rho / dz                                        # ring plane at distance d from the viewer is seen at radius d*q
+    side = name != "A"
+    if side:                                            # linearised strip (see SIDE_SLOW): zc = px along the ceiling
+        if name == "B":
+            zc = B_START * C_L + (1 - u) * B_W           # right end of B = upstage, lines up with 1/8 down the ceiling
+        else:
+            zc = along * C_L
+        vc = C_L / (R0 - R_END)                         # px of ceiling per second of ring clock
+        q = Q_TOP * R0 / (R0 - zc / vc)
     th = np.arctan2(y, x)
     lnq = np.log(np.maximum(q, 1e-6)).astype(np.float32)
     # texels per pixel at mip 0 (static: the log-polar mapping only shifts with distance and rotation)
@@ -196,7 +233,7 @@ def surface(name, W, H):
     tpp = np.maximum(np.hypot(gx, gy), gth) / DL
     lod = np.log2(np.maximum(tpp, 1e-3)).astype(np.float32)
     return dict(name=name, W=W, H=H, lnq=lnq, thc=(th / (2 * np.pi)).astype(np.float32), lod=lod, pxs=pxs,
-                qmin=float(q.min()), qmax=float(q.max()))
+                qmin=float(q.min()), qmax=float(q.max()), dfun=side_dist if side else dist)
 
 
 # ---------------- the tunnel -----------------------------------------------------------------------------
@@ -235,8 +272,8 @@ class Tunnel:
         order = sorted(self.L, key=lambda l: -(l["tc"] - t))        # far to near
         for l in order:
             tau = self.tau * l["size"]
-            u0 = dist(l["tc"] - t) / tau                                 # ring distance in units of (hole radius / q)
-            u1 = dist(l["tc"] - t - shutter) / tau
+            u0 = S["dfun"](l["tc"] - t) / tau                                 # ring distance in units of (hole radius / q)
+            u1 = S["dfun"](l["tc"] - t - shutter) / tau
             if u1 <= 1e-4: continue
             if u0 * S["qmax"] < RLO or u1 * S["qmin"] > RHI: continue
             lnu0 = float(np.log(u0))
@@ -253,7 +290,7 @@ class Tunnel:
             for j in range(ns):
                 f = (j + .5) / ns
                 tt = t + shutter * f
-                lu = float(np.log(dist(l["tc"] - tt) / tau))
+                lu = float(np.log(S["dfun"](l["tc"] - tt) / tau))
                 row = (S["lnq"] + (lu - np.log(RLO))) / (DL * sc) - .5
                 np.clip(row, 0, tex.shape[0] - 1, out=row)
                 thc = -S["thc"] if l["mirror"] else S["thc"]
