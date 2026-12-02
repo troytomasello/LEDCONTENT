@@ -134,6 +134,15 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - **Parallel chats:** two chats may work on this repo at once (e.g. one rendering the nebula ring masters, one on another Easter egg). Each new Easter egg gets its own script (`scripts/<name>.py`), its own `masters/<name>/` folder and `previews/<NAME>_*` files; reuse `nebula_ring.py`'s ideas (one 3D scene seen from one viewer on every surface, slowed linear pass on the ceiling and B, cloud on black for a Screen layer) by importing or copying, but don't edit `nebula_ring.py` from another chat. Before every push: `git fetch --depth=50 origin main` and rebase onto it. Edit the notes (`README.md` = `PROJECT_NOTES.md`) only in your own section and section 9, and re-upload `claude/PROJECT_NOTES.md` after the push so the Project copy matches.
 - **Photoshop route (if Troy makes his own ring):** 8K square, 16-bit; build the ring from a horizontally tiling cloud strip with Filter › Distort › Polar Coordinates; soft S-curve alpha multiplied by cloud noise; keep colour under transparent areas; hole about 55–60% of the diameter.
 
+### 4f. Easter egg 2: distant space station (planning, 2026-12-02)
+- **Idea (Troy):** "nothing major": a distant space station gently floating and turning. Separate chat from the nebula ring. Files: `scripts/space_station.py`, `masters/space_station/`, `previews/SPACE_STATION_*`.
+- **Proposed move (not yet agreed):** fades in small, ahead and up-left on A (clear of the DJ booth), slowly grows in true perspective with the star flow while the wheel spins and the station slowly yaws, then drifts out of A's left edge and glides along B right to left (same direction as everything else). The ceiling stays black unless Troy wants it to pass overhead. About 40–45 s; the largest it gets on A is about 25–30% of the screen height.
+- **Look:** 70s retro NASA: white/off-white panels, orange, mustard and teal stripes, small warm window lights, one hard "sun" key from the side, peaks under about 90%.
+- **Build options offered:** (1) Claude makes a procedural blockout (CPU renderer in Python, clean but simple CG) to lock path, size and timing first; (2) Troy renders the station in C4D and Claude does the placement, drift, fades and screen hand-off (best look); (3) Nano Banana still spun in 2D (only works for a face-on wheel; no real turning); (4) Flow/Veo video (not recommended: AI video warps rigid shapes when they rotate).
+- **C4D spec, if Troy renders it:** PNG sequence, 16-bit RGBA, 60 fps, about 1600 × 1600, station centred, camera locked with a long lens (85–135 mm feel, little perspective), station's own spin and slow yaw baked in, length = the clip (about 45 s = 2700 frames, or one seamless spin cycle if the spin alone is enough). Claude adds the path, scale, fades and the B hand-off.
+- **Known limit (Screen/Add on black):** a solid object laid over the stars with Screen or Add is see-through where it is dark: stars and nebula show through the shadow side. At distant size it is hard to notice, and a bright, side-lit design hides it more. Fix if needed: a second matte file (like the nebula ring's `alpha` flag) used as a mask in disguise; confirm with the operator.
+- **Status:** waiting on Troy's choice of build route and path. No preview yet.
+
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
@@ -232,6 +241,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 4. **Warp-speed full-room idea:** one 3D star tunnel rendered per surface so the streaks continue across all screens and the ceiling. Needs screen geometry from C4D (OBJ/FBX) and the ceiling map. Alternative: one 360° equirectangular loop that disguise maps spatially.
 5. **Nebula ring overlay:** waiting on Troy's notes on the v01 preview (speed of the build, wispiness, colour, tunnel length, how it crosses the ceiling and house left). Then masters. Real room geometry would improve the hand-off between screens.
 6. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
+   - **Distant space station (section 4f):** in planning. Waiting on Troy: build route (Claude blockout vs C4D render), path (A only, or A then house left), and station style (wheel or modular). Ask the operator whether a matte file can mask an overlay on black.
 7. **Possible next steps:**
    - an After Effects `.jsx` setup (layered Turbulent Displace with Cycle Evolution, exact comps, render queue)
    - a GLSL shader for TouchDesigner or Notch for live fractal clouds
