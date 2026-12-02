@@ -17,6 +17,8 @@ FPS = opt("fps", 60); SPEED = opt("speed", 1.0); COUNT = opt("count", 1.0)
 PREVIEW, TEST = "preview" in FL, "test" in FL
 LATERAL = "lateral" in FL        # side screens: stars glide right->left instead of toward camera
 WARP = "warp" in FL              # warp-speed transition clip: starts and ends exactly on the star flow loop frame
+BASE = int(opt("base", 1))       # star flow speed as a whole multiple of the normal speed (fast star flow = 3); 24 s loop stays seamless
+WARPLIKE = WARP or BASE > 1      # fast star flow reuses the warp machinery (streaks at constant speed)
 CEILMAP = "ceilingmap" in FL    # master for the ceiling: render the 4800 x 960 strip, rotate (stars move downstage), pack into the 2160 x 3840 map
 FLIPX = "flipx" in FL            # preview only: mirror horizontally (e.g. put the DJ end of a ceiling strip on the left)
 PXS = opt("pxscale", 0.0)
@@ -100,7 +102,7 @@ if LATERAL:
 
 
 # ---- warp: speed profile + streaks (only active with the "warp" flag) -------------------------------------
-if WARP:
+if WARPLIKE:
     # Event versions (2026-11-30): set the hold at full speed, the ramps, the peak speed and how it ends.
     #   tail=return : starts AND ends exactly on the star flow loop frame (cloud churn and twinkle are held still
     #                 during the clip so their phase matches; stars travel a whole number of loops)
@@ -110,29 +112,45 @@ if WARP:
     ROUT = opt("rampout", RAMP)                 # seconds to decelerate (longer = more gradual)
     PEAK = opt("peak", 85.0)                    # target peak speed, x the star flow speed
     TAIL = opt("tail", "return")
+    FROM = float(opt("from", 1))                # speed the clip starts at (1 = normal star flow, 3 = fast star flow)
+    TO = float(opt("to", 1))                    # speed a return clip ends at
     SHUT = opt("shutter", 2.5)                  # streak length in frames of motion
     REF = 85.0                                  # speed that counts as "full warp" for colour / backdrop / extra streaks
-    NCLIP = int(round((RAMP + HOLD + ROUT) * FPS))
-    T = NCLIP / FPS
-    tt = np.arange(NCLIP) / FPS
-    bump = ss(0, RAMP, tt) * ss(T, T - ROUT, tt)
-    gshape = 80.0 ** bump - 1                   # exponential ramp: speed multiplies steadily, feels like acceleration
-    G = gshape.sum() / FPS
-    if TAIL == "return":
-        ks = [k for k in range(1, 400) if 24.0 * k > T]
-        WRAPS = min(ks, key=lambda k: abs(1 + 79.0 * (24.0 * k - T) / G - PEAK))   # whole loops giving the closest peak
-        cfac = (24.0 * WRAPS - T) / G           # exact: total travel = whole loops, so every star lands back home
-        TCLK = np.zeros(NCLIP)                  # churn / twinkle clock held at the loop frame
+    if WARP:
+        NCLIP = int(round((RAMP + HOLD + ROUT) * FPS))
+        T = NCLIP / FPS
+        tt = np.arange(NCLIP) / FPS
+        bump = ss(0, RAMP, tt) * ss(T, T - ROUT, tt)
+        gshape = 80.0 ** bump - 1               # exponential ramp: speed multiplies steadily, feels like acceleration
+        G = gshape.sum() / FPS
+        if TAIL == "return":
+            BASEL = FROM + (TO - FROM) * ss(T - ROUT, T, tt)    # baseline eases from the start speed to the end speed
+            IB = BASEL.sum() / FPS
+            ks = [k for k in range(1, 400) if 24.0 * k > IB]
+            WRAPS = min(ks, key=lambda k: abs(FROM + 79.0 * (24.0 * k - IB) / G - PEAK))   # whole loops, closest peak
+            cfac = (24.0 * WRAPS - IB) / G      # exact: total travel = whole loops, so every star lands back home
+            TCLK = np.zeros(NCLIP)              # churn / twinkle clock held at the loop frame
+            FADE = np.ones(NCLIP)
+        else:
+            WRAPS = None
+            BASEL = np.full(NCLIP, FROM)
+            cfac = (PEAK - FROM) / 79.0
+            TCLK = np.arange(NCLIP, dtype=float)    # real time (nothing to return to)
+            FADE = 1 - ss(T - ROUT, T - .25, tt)    # fade to black while decelerating; last 0.25 s pure black
+        MULT = BASEL + cfac * gshape            # speed multiplier per frame; FROM at the start, TO (or FROM) at the end
+        WW = np.clip(np.log(MULT / BASEL) / np.log(REF / BASEL), 0, 1)   # warp amount above the baseline (0 at both ends)
+    else:                                       # fast star flow: constant speed BASE, a seamless 24 s loop
+        NCLIP = L
+        T = NCLIP / FPS
+        MULT = np.full(NCLIP, float(BASE))
+        BASEL = MULT.copy()
+        WW = np.zeros(NCLIP)
+        TCLK = np.arange(NCLIP, dtype=float)
         FADE = np.ones(NCLIP)
-    else:
-        WRAPS = None
-        cfac = (PEAK - 1) / 79.0
-        TCLK = np.arange(NCLIP, dtype=float)    # real time (nothing to return to)
-        FADE = 1 - ss(T - ROUT, T - .25, tt)    # fade to black while decelerating; last 0.25 s pure black
-    MULT = 1 + cfac * gshape                    # speed multiplier per frame; 1 at both ends
+        TAIL = "loop"
     U = np.concatenate([[0.0], np.cumsum(MULT / FPS)[:-1]])
-    WW = np.clip(np.log(MULT) / np.log(REF), 0, 1)              # warp amount 0..1 (partial below full warp)
-    print(f"warp: {T:.2f} s, peak {MULT.max():.1f}x, warp amount max {WW.max():.2f}, loops travelled {U[-1] + MULT[-1] / FPS:.3f} (/24), tail={TAIL}", flush=True)
+    print(f"{'warp' if WARP else 'fast star flow'}: {T:.2f} s, start {MULT[0]:.2f}x, end {MULT[-1]:.2f}x, peak {MULT.max():.1f}x, "
+          f"warp amount max {WW.max():.2f}, loops travelled {(U[-1] + MULT[-1] / FPS) / 24:.3f}, tail={TAIL}", flush=True)
     WPAL = np.array([[1, 1, 1], [.55, .8, 1], [.25, .95, .9], [.35, .55, 1], [.82, .95, 1]], np.float32)
     wr = np.random.default_rng(1234)            # separate generator: star flow stars are untouched
     if LATERAL:
@@ -213,12 +231,12 @@ DITH = dither10(H, W)
 
 
 def frame(t):
-    ph = 2 * np.pi * (TCLK[t] if WARP else t) / L
+    ph = 2 * np.pi * (TCLK[t] if WARPLIKE else t) / L
     c, sn = float(np.cos(ph)), float(np.sin(ph))
     dx = AMP * cmask * (wf[0] * c + wf[1] * sn)
     dy = AMP * .7 * cmask * (wf[2] * c + wf[3] * sn)
     out = cv2.remap(plate, xx + dx, yy + dy, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
-    if not WARP:
+    if not WARPLIKE:
         S = stars_at(t)
         splat(out, S, S["x"].copy(), ph, K=13)
         return tone(out) + DITH
@@ -246,11 +264,12 @@ def frame(t):
         X = dict(x=hx, y=hy, b=b * w ** 1.3, s=sig, tint=WT_x, k=np.full(len(b), 3), ph=np.zeros(len(b)),
                  amp=np.zeros(len(b)), flare=np.zeros(len(b), bool))
         splat(out, X, hx.copy(), ph, K=13)
+    if w > 0 or du > 0:                                         # streaks wherever stars move faster than 1x
         out = out + streaks(u, du, w)
     return np.clip(tone(out) + DITH, 0, None) * float(FADE[t])
 
 
-NOUT = NCLIP if WARP else L
+NOUT = NCLIP if WARPLIKE else L
 LO, HI = opt("lo", 0), opt("hi", 0) or NOUT   # render a frame range (chunked masters survive restarts)
 if TEST:
     for t in (0, NOUT // 3, NOUT - 1):
