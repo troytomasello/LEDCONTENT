@@ -26,6 +26,14 @@ NLAYER = 8           # rings in the tunnel
 SPACING = 1.1        # s between rings
 CLIP_S = 34.0        # clip length
 FADE_IN = 2.5        # s
+KEEP = 8.0           # s: the last KEEP seconds of each ring's approach are true perspective, as approved in v01
+KZ = 3.0             # s: before that, the distance grows exponentially into the past, so the ring emerges from a speck
+                     #    (constant zoom rate: size doubles about every KZ*ln2 = 2.1 s); continuous in size and speed at KEEP
+
+
+def dist(r):
+    """Warped time-to-arrival: r for r <= KEEP, then exponential (slope 1 at KEEP)."""
+    return r if r <= KEEP else KEEP + KZ * (np.exp((r - KEEP) / KZ) - 1)
 # ---------------- geometry (assumed) -------------------------------------------------------------------
 GEO = dict(
     viewer_z=6000.0,     # viewer on the centre line, this far downstage of A (back of the room, so every sweep runs one way)
@@ -187,8 +195,8 @@ class Tunnel:
         order = sorted(self.L, key=lambda l: -(l["tc"] - t))        # far to near
         for l in order:
             tau = self.tau * l["size"]
-            u0 = (l["tc"] - t) / tau                                 # ring distance in units of (hole radius / q)
-            u1 = (l["tc"] - t - shutter) / tau
+            u0 = dist(l["tc"] - t) / tau                                 # ring distance in units of (hole radius / q)
+            u1 = dist(l["tc"] - t - shutter) / tau
             if u1 <= 1e-4: continue
             if u0 * S["qmax"] < RLO or u1 * S["qmin"] > RHI: continue
             lnu0 = float(np.log(u0))
@@ -205,7 +213,7 @@ class Tunnel:
             for j in range(ns):
                 f = (j + .5) / ns
                 tt = t + shutter * f
-                lu = float(np.log((l["tc"] - tt) / tau))
+                lu = float(np.log(dist(l["tc"] - tt) / tau))
                 row = (S["lnq"] + (lu - np.log(RLO))) / (DL * sc) - .5
                 np.clip(row, 0, tex.shape[0] - 1, out=row)
                 col = ((S["thc"] + (l["rot0"] + l["rot"] * tt)) % 1.0) * (TW / sc) + (PAD - .5)
@@ -257,7 +265,7 @@ if __name__ == "__main__":
         rd = [reader(p, w, h) for p, (w, h) in zip(bgs, dims)]
         GAPPX = 14
         HT = sum(h for _, h in dims) + 2 * GAPPX
-        N = int(CLIP_S * FPS)
+        N = int(opt("tmax", CLIP_S) * FPS)
         times = [float(x) for x in opt("times", "").split(",")] if TEST else None
         e = None if TEST else enc264(1280, HT, FPS, OUTF + ".tmp.mp4")
         for n in range(N):
