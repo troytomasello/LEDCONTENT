@@ -47,7 +47,10 @@ A_W, A_H = 3840.0, 1536.0
 B_W, B_H = 3648.0, 576.0
 C_L, C_W = 4800.0, 960.0
 # ---------------- ring shape -----------------------------------------------------------------------------
-TW = 8192                        # texels around the ring (log-polar texture, conformal: equal scale both ways)
+# Ring source: procedural (default) or Troy's images on black: images=a.jpg,b.jpg,c.jpg (any flag position)
+IMAGES = [a.split("=", 1)[1].split(",") for a in sys.argv if a.startswith("images=")]
+IMAGES = IMAGES[0] if IMAGES else []
+TW = 4096 if IMAGES else 8192        # texels around the ring (log-polar texture, conformal: equal scale both ways)
 DL = 2 * np.pi / TW
 RLO, RHI = 0.62, 2.45            # radius range of the texture, in units of the hole radius
 TH = int(np.ceil(np.log(RHI / RLO) / DL))
@@ -56,6 +59,7 @@ ROUT = 1.4                       # where the body of the ring ends (hole radius 
 DEEP = np.array([1.0, .44, .26], np.float32)
 MID = np.array([1.0, .62, .42], np.float32)
 LIGHT = np.array([1.0, .82, .68], np.float32)
+IMG_GAIN = 0.7                   # image rings: overall level (LED cap; the tone curve adds a soft shoulder)
 
 
 def ss(a, b, x):
@@ -115,6 +119,36 @@ def ring_texture(seed):
     return np.clip(d, 0, 1.5).astype(np.float32)
 
 
+def image_texture(path):
+    """Troy's ring image on black -> log-polar RGBA texture (premultiplied: the image IS the light).
+    Centre = brightness-weighted centroid; unit radius = the hole (50% of peak brightness on the inner side),
+    shrunk if needed so the outer wisps fit inside the texture. Alpha (how much a ring hides rings behind it)
+    comes from brightness."""
+    im = cv2.cvtColor(cv2.imread(path), cv2.COLOR_BGR2RGB).astype(np.float32) / 255
+    H, W = im.shape[:2]
+    L = im.max(2)
+    m = L > .15; yy, xx = np.nonzero(m); w = L[m]
+    cx, cy = (xx * w).sum() / w.sum(), (yy * w).sum() / w.sum()
+    r = np.hypot(*(np.mgrid[0:H, 0:W][::-1] - np.array([cx, cy])[:, None, None]))
+    ri = r.astype(int).ravel()
+    prof = np.bincount(ri, L.ravel()) / np.maximum(np.bincount(ri), 1)
+    lim = int(min(cx, cy, W - cx, H - cy))
+    pk = int(prof[:lim].argmax()); p = prof[pk]
+    rin = int(np.argmax(prof[:pk] > p * .5)); rout = pk + int(np.argmax(prof[pk:lim] < p * .03))
+    unit = max(rin, rout / 2.2)
+    im = np.clip((im - 2 / 255) / (1 - 2 / 255), 0, 1)       # JPEG noise floor -> true black
+    lnr = np.log(RLO) + (np.arange(TH, dtype=np.float32) + .5) * DL
+    th = (np.arange(TW, dtype=np.float32) + .5) / TW * 2 * np.pi
+    rr = (np.exp(lnr) * unit)[:, None]
+    mx = (cx + rr * np.cos(th)[None]).astype(np.float32); my = (cy + rr * np.sin(th)[None]).astype(np.float32)
+    rgb = cv2.remap(im, mx, my, cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    fade = (ss(np.log(RHI), np.log(RHI / 1.12), lnr) * ss(np.log(RLO), np.log(RLO * 1.12), lnr))[:, None, None]
+    rgb = np.clip(rgb, 0, 1) * fade
+    a = 1 - np.exp(-3.0 * rgb.max(2, keepdims=True))
+    print(f"{os.path.basename(path)}: centre {cx:.0f},{cy:.0f}  hole {rin}px  outer {rout}px  unit {unit:.0f}px", flush=True)
+    return np.ascontiguousarray(np.concatenate([rgb, a], 2).astype(np.float32))
+
+
 def mips(tex):
     """Mip pyramid; each level gets PAD wrapped columns on both sides so sampling across the 0/360 seam is clean."""
     out = []
@@ -171,19 +205,25 @@ class Tunnel:
         r = np.random.default_rng(42)
         self.L = []
         cache = os.environ.get("RING_CACHE", "")
+        imgmips = [mips(image_texture(pth)) for pth in IMAGES]
         for k in range(NLAYER):
-            f = os.path.join(cache, f"ringtex_{TW}_{k}.npy") if cache else ""
-            if f and os.path.exists(f):
-                tex = np.load(f)
+            if IMAGES:
+                tm = imgmips[k % len(imgmips)]               # each image reused, rotated and mirrored differently
             else:
-                tex = ring_texture(100 + 17 * k)
-                if f: np.save(f, tex)
+                f = os.path.join(cache, f"ringtex_{TW}_{k}.npy") if cache else ""
+                if f and os.path.exists(f):
+                    tex = np.load(f)
+                else:
+                    tex = ring_texture(100 + 17 * k)
+                    if f: np.save(f, tex)
+                tm = mips(tex)
             jit = 0 if k == 0 else r.uniform(-.2, .2)
             self.L.append(dict(
                 tc=T_ARRIVE + GAP + (k + jit) * SPACING,           # when this ring reaches the viewer
                 size=1.0 if k == 0 else r.uniform(.88, 1.1),        # hole radius relative to the leading ring
                 rot0=r.uniform(0, 1), rot=r.uniform(1.3, 2.8) / 360.0,   # turns, turns per second (all the same way)
-                warm=r.uniform(0, 1), gain=r.uniform(.85, 1.0), mips=mips(tex)))
+                warm=r.uniform(0, 1), gain=r.uniform(.85, 1.0), mips=tm,
+                mirror=bool(IMAGES) and (k // max(len(IMAGES), 1)) % 2 == 1))
         # hole radius / speed: the leading ring's hole reaches the corner of A exactly at T_ARRIVE
         corner = np.hypot(A_W / 2, A_H / 2) / GEO["viewer_z"]
         self.tau = GAP * corner
@@ -209,17 +249,25 @@ class Tunnel:
             tex = l["mips"][lv]; sc = 2.0 ** lv
             shift = abs(np.log(u0 / u1)) / DL / max(2.0 ** lod, 1.0)   # motion during the shutter, in output pixels
             ns = int(np.clip(np.ceil(shift / 1.5), 1, 10))
-            dens = np.zeros((H, W), np.float32)
+            dens = np.zeros((H, W) + tex.shape[2:], np.float32)
             for j in range(ns):
                 f = (j + .5) / ns
                 tt = t + shutter * f
                 lu = float(np.log(dist(l["tc"] - tt) / tau))
                 row = (S["lnq"] + (lu - np.log(RLO))) / (DL * sc) - .5
                 np.clip(row, 0, tex.shape[0] - 1, out=row)
-                col = ((S["thc"] + (l["rot0"] + l["rot"] * tt)) % 1.0) * (TW / sc) + (PAD - .5)
+                thc = -S["thc"] if l["mirror"] else S["thc"]
+                col = ((thc + (l["rot0"] + l["rot"] * tt)) % 1.0) * (TW / sc) + (PAD - .5)
                 dens += cv2.remap(tex, col.astype(np.float32), row.astype(np.float32), cv2.INTER_LINEAR)
             dens /= ns
             age = l["tc"] - t
+            fin = float(ss(0, FADE_IN, t))
+            if dens.ndim == 3:                                         # image ring: premultiplied RGB + alpha
+                depth = .66 + .34 * ss(11, 2.0, age)
+                a = dens[..., 3] * fin
+                rgb = rgb * (1 - a[..., None]) + dens[..., :3] * (IMG_GAIN * l["gain"] * float(depth) * fin)
+                alpha = alpha * (1 - a) + a
+                continue
             depth = .66 + .34 * ss(11, 2.0, age)                        # far rings a little dimmer: reads as depth
             a = (1 - np.exp(-3.4 * dens * l["gain"])) * float(ss(0, FADE_IN, t))
             k = np.clip(dens, 0, 1)[..., None]
