@@ -88,6 +88,30 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
   - background (.17, .12, .30) to (.30, .25, .58)
 - **Pillars of Creation:** ESA/Hubble heic1501a, CC BY 4.0. Credit **"NASA, ESA/Hubble and the Hubble Heritage Team"**. Hi-res source is in `source/`.
 
+### 4b. Creative direction and decisions (as of 2026-12-02)
+- **Show backbone:** star flow loops on every screen, with warp clips as the event moments. Two separate systems that never mix:
+  - **Normal set** (`masters/star_flow`, `masters/warp`): calm, slow drift. Troy: "nice and calming". House left and the ceiling run at half the main screen's speed, because matched speed felt twice as fast on the side screen.
+  - **Fast set, 5×** (`masters/star_flow_fast`, `masters/warp_fast`): a faster cruising baseline, closer to warp. 3× was too slow; 5× was approved. Fast Warp V1 is the bridge from the normal set into the fast set.
+- **Direction of travel:** the main screen flies forward from the centre; house left moves right to left; the ceiling moves away from the DJ (upstage → downstage).
+- **Warp look:** blue, white and teal streaks; the backdrop blurs, dims and cools toward blue; the main screen has a central glow. Full warp (V3) ends in pure black. Troy loved it ("fantastic"). Keep this look for any new warp work.
+- **Backdrop:** Troy's Gemini nebula image (`source/starfield_nebula_bg_2576x1029.jpg`), purple, magenta and blue, nearly still, with gentle cloud churn.
+- **What Troy liked and disliked:** he likes slow, smooth, believable motion and real AI-video cloud evolution. He rejected procedural "smear" warps of stills and glossy, artificial looks (see section 6).
+- **LED safety and brightness:** no full-screen flashes faster than about 3 per second (photosensitivity); fast blinking only on small areas. Avoid large areas of pure white: cap highlights at about 90% (in AE, Levels Output White about 230), and the operator can also cap brightness in disguise. Small bright points such as stars are fine.
+
+### 4c. Helm overlays (Troy's side, After Effects)
+- **What they are:** a 70s spaceship helm with a transparent window, laid over the star flow and warp on the main screen only. AI-animated in Kling or Flow from Troy's C4D render, then keyed in AE. Four clips: Basic Loop, People Loop 1, People Loop 2 and People Warp Speed (18 s, matched to Warp Full).
+- **Crew:** sleek white retro uniforms and retro sailor-style captain's hats; one woman has a ponytail. Placement: three seated figures at 90% of life size with chairs 1 ft up the screen, one alone on the left and two together on the right. Guides: `stills/HELM_people_placement_guide_32ft*.png` (head width about 58 px at 3840 wide). Troy's first helm render made the crew about 1.5× life size.
+- **AE workflow that worked:**
+  - Comp at 3840 × 1536, 60 fps. Interpolate 24 fps AI clips to 60 fps in Topaz first, then key.
+  - Key the window with Keylight only; don't put a Subtract mask on the keyed layer (it cut out the crew's heads). If needed, protect areas with a duplicate layer.
+  - Draw masks with the Pen tool with the layer selected (otherwise AE makes shape layers).
+  - Cabin lighting changes use Exposure effects with expressions, not Opacity: strobe-style whole-room flicker, random blinking for small lights, the light floor raised about 50%, and very dark a couple of seconds before the end. In People Warp Speed the cabin blacks out from 13 s to 17.75 s.
+  - Export ProRes 4444 with RGB + Alpha as .mov, with the background layer hidden. Test over a red solid. Straight vs premultiplied alpha is still to confirm with the operator.
+- **Prompts:** keep the camera locked off; animate only the crew (subtle), the lights and the screens; for warp moments, screens and lights go "crazy" and the cabin lights go dark at the end.
+
+### 4d. File transfer
+- The repo is the delivery point for masters. The Google Drive connector can only send files up to about 3 MB, so it can't move masters; Troy downloads from GitHub instead. A "LED Content Masters" folder exists in Drive but is empty.
+
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
