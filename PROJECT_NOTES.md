@@ -153,14 +153,15 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
   - Measured on the preview (over the star flow): mean luma peaks A 0.33, ceiling 0.32, B 0.25; no frame-to-frame jumps.
 - **Preview:** `previews/ICE_FIELD_v02_tunnels_allscreens_PREVIEW.mp4` (render in two halves with `lo=`/`hi=`). Masters not rendered. **Full-res A is slow: about 13 s per frame at the pass (84 layers), roughly 9 h for 2640 frames as it stands; optimise before mastering** (skip layers hidden behind opaque nearer ones, crop work to the screen).
 
-### 4h. Easter egg 4: morphing ice cloud pass-by (preview v01, 2026-12-08)
-- **Source:** Troy's AI clip of a teal ice cloud on black, generated through Higgsfield after Veo kept zooming (`source/ice_cloud/ICE_CLOUD_morph_loop_1924x1076_24fps_8s.mp4`: 193 frames, 24 fps, H.264). Checked: true black, cloud never touches the frame, no camera zoom or drift (size within ±1.5%, centroid within 18 px), last frame = first frame (dropped for a clean 192-frame cycle).
-- **Script:** `scripts/cloud_pass.py` (imports helpers from `ice_field.py`). `frames=DIR` takes the clip as numbered PNGs (`ffmpeg -i clip fr/%04d.png`). The clip loops and plays at source speed, frames blended in time, so the cloud keeps morphing.
-  - Main screen: one cloud at (−4300, 950) world (left of the flight path, a little above), frame half-width 4300, true perspective with the speck-start clock (`T_PASS = 21 s`), slow roll 0.6°/s. It emerges as a speck, grows, and sweeps off the left edge around 17–21 s.
-  - Ceiling and house left: undistorted cloud drifting at 520 px/s from the moment its centre leaves A's left edge (16.5 s); house left lines up with 1/8 down the ceiling. Sizes `CEIL_R`, `B_R`.
-  - 30 s; fades in 2.5 s. Mean luma over the star flow peaks A 0.20, B 0.28, ceiling 0.20; no jumps.
-- **Preview:** `previews/CLOUD_PASS_v01_allscreens_PREVIEW.mp4`. Masters not rendered; fast (about 1 s per frame on A, roughly 30 min for A, about an hour for all three).
-- **Limit:** the source is 1924 px wide, so the cloud is soft when it fills the screen at the pass; a higher-resolution export or an upscale (Topaz) of the clip would fix it.
+### 4h. Easter egg 4: morphing ice clouds pass-by (preview v02, 2026-12-08)
+- **Source:** Troy's AI clip of a teal ice cloud on black, generated through Higgsfield after Veo kept zooming (`source/ice_cloud/ICE_CLOUD_morph_loop_1924x1076_24fps_8s.mp4`: 193 frames, 24 fps). Checked: true black, cloud never touches the frame, no camera zoom or drift, last frame = first (dropped for a clean 192-frame cycle).
+- **v01 (one cloud):** main screen "good in general"; **rejected on the ceiling and house left**: the whole cloud was visible at a small size, so it read as a static PNG sliding across. Don't show a whole cloud on the side surfaces.
+- **v02, `scripts/cloud_pass.py`** (imports helpers from `ice_field.py`; `frames=DIR` = the clip as numbered PNGs):
+  - **Seven clouds** (`CLOUDS`: x, y, delay, size) scattered around the flight path with the middle left open, passing within 3.7 s of flight of each other from `T_PASS = 21 s`. One source clip: each cloud plays it from a different point in the loop, alternately mirrored, with its own roll and size. Clouds combine with a screen blend. Speck-start clock as before.
+  - **Ceiling and house left = inside the cloud:** clouds above the path cross the ceiling, clouds to the left cross house left, starting as their centre leaves A. The source frame is drawn 3000 / 3800 px half-width (`CEIL_R`, `B_R`), so only part of a cloud is ever in view; it grows 45% while crossing (`SIDE_GROW`), moves at 900 px/s, is softened by two mip levels (`SIDE_SOFT`) and dimmed (`SIDE_GAIN = 0.45`).
+  - 34 s. Clouds are on A from about 6 to 20 s, on the ceiling 17–29 s, on house left 17–32 s. Mean luma over the star flow peaks A 0.34, B 0.46, ceiling 0.47 (the side surfaces fill with mist); no frame-to-frame jumps.
+- **Preview:** `previews/CLOUD_PASS_v02_7clouds_allscreens_PREVIEW.mp4`. Masters not rendered; about 3.5 s per frame on A at the pass, so roughly 1–1.5 h for A and 2–3 h for all three.
+- **Limit:** the source is 1924 px wide, so clouds are soft when they fill the main screen at the pass; a higher-resolution export or a Topaz upscale of the clip would fix it.
 
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
