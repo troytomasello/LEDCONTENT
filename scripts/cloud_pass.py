@@ -19,11 +19,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from ice_field import ss, surface, tone, u8, enc264, A_HALF, C_L
 
-CLIP_S = 38.0
-FADE_IN, FADE_OUT = 2.0, 3.0
+LEAD = 4.0               # s: the whole field starts this much further away (v04: gentler opening); the rest is v03, 4 s later
+CLIP_S = 38.0 + LEAD
+FADE_IN, FADE_OUT = 5.0, 3.0
 V = 3000.0               # steady flight speed, world units (A pixels at the screen plane) per second
 D_FAR = 42000.0          # clouds fade up out of the distance from here (14 s before they reach us)
-LAST_Z = V * (CLIP_S - 7)        # nothing new arrives after this: the field thins out before the fade
+LAST_Z = V * (38.0 - 7)        # nothing new arrives after this: the field thins out before the fade
 N_VIDEO, N_PROC = 15, 60
 SRC_FPS, RATE = 24.0, 1.0
 GAIN, PROC_GAIN = 0.7, 0.45
@@ -78,11 +79,15 @@ class Clouds:
             fs = sorted(glob.glob(os.path.join(d, "*.png")))
             a, b = cv2.imread(fs[0]).astype(np.float32), cv2.imread(fs[-1]).astype(np.float32)
             if np.abs(a - b).mean() < 3: fs = fs[:-1]          # last frame repeats the first
-            F = []
-            for f in fs:
-                im = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2RGB)
-                if tex != 1.0: im = cv2.resize(im, None, fx=tex, fy=tex, interpolation=cv2.INTER_AREA)
-                F.append(im)
+            npy = d.rstrip("/") + f"_tex{tex}.npy"          # decoded once, then memory-mapped (shared between jobs)
+            if not os.path.exists(npy):
+                F = []
+                for f in fs:
+                    im = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2RGB)
+                    if tex != 1.0: im = cv2.resize(im, None, fx=tex, fy=tex, interpolation=cv2.INTER_AREA)
+                    F.append(im)
+                np.save(npy + ".tmp.npy", np.stack(F)); os.replace(npy + ".tmp.npy", npy)
+            F = np.load(npy, mmap_mode="r")
             h, w = F[0].shape[:2]
             yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
             self.src.append(dict(F=F, n=len(F), w=w, h=h,
@@ -102,6 +107,7 @@ class Clouds:
             x, y = u * A_HALF[0] * Dref, v * A_HALF[1] * Dref
             m = np.hypot(x / 2600, y / 1500)                   # keep a clear lane down the middle
             if m < 1: x, y = x / max(m, .2), y / max(m, .2)
+            z0 = z0 + V * LEAD
             c = dict(x=float(x), y=float(y), z0=float(z0), R=float(R), src=s, vid=vid,
                      toff=float(r.integers(3)) * 8 / 3 if vid else 0.0, mirror=bool(r.integers(2)),
                      roll0=r.uniform(-.6, .6) if vid else r.uniform(0, 6.28),
@@ -152,24 +158,41 @@ class Clouds:
         rows = np.nonzero(sub.any(1))[0]; cols = np.nonzero(sub.any(0))[0]
         r0, r1 = max(0, rows[0] * g - g), min(Sf["H"], rows[-1] * g + 2 * g)
         c0, c1 = max(0, cols[0] * g - g), min(Sf["W"], cols[-1] * g + 2 * g)
-        Xw, Yw = Sf["X"][r0:r1, c0:c1], Sf["Y"][r0:r1, c0:c1]
+        # soft things (procedural puffs, the mist on the ceiling / house left) are drawn at half resolution on masters
+        st = 2 if (max(Sf["W"], Sf["H"]) >= 2000 and (soft or not c["vid"])) else 1
+        if st == 2: r1 -= (r1 - r0) % 2; c1 -= (c1 - c0) % 2
+        if r1 - r0 < 2 or c1 - c0 < 2: return
         pyr = self.pyr(c, t)
-        lv = int(np.clip(np.floor(np.log2(max(unit * Sf["dp"], 1e-3)) + .25), 0, len(pyr) - 1))
+        lv = int(np.clip(np.floor(np.log2(max(unit * Sf["dp"] * st, 1e-3)) + .25), 0, len(pyr) - 1))
         if soft: lv = min(lv + (soft if c["vid"] else 1), len(pyr) - 1)
         tex = pyr[lv]; f = 2.0 ** -lv
+        # every surface's (X, Y) is affine in its pixel grid, so each sample is one warpAffine (no per-pixel maps)
+        if "aff" not in Sf:
+            X, Y = Sf["X"], Sf["Y"]
+            Sf["aff"] = (float(X[0, 0]), float(X[0, 1] - X[0, 0]), float(X[1, 0] - X[0, 0]),
+                         float(Y[0, 0]), float(Y[0, 1] - Y[0, 0]), float(Y[1, 0] - Y[0, 0]))
+        X0, Xi, Xj, Y0, Yi, Yj = Sf["aff"]
+        o0 = (st - 1) / 2.0                                    # centre of each half-res cell
+        Xb = X0 + Xi * (c0 + o0) + Xj * (r0 + o0); Yb = Y0 + Yi * (c0 + o0) + Yj * (r0 + o0)
+        size = ((c1 - c0) // st, (r1 - r0) // st)
+        inter = cv2.INTER_CUBIC if (c["vid"] and st == 1 and unit * Sf["dp"] < 1) else cv2.INTER_LINEAR
+        m = -1.0 if c["mirror"] else 1.0
         acc = None
         for (sx, sy, un, ang) in smp:
             ca, sa = float(np.cos(ang)), float(np.sin(ang))
-            wx = (Xw - sx) * un; wy = (Yw - sy) * un
-            lx = wx * ca + wy * sa; ly = wy * ca - wx * sa
-            if c["mirror"]: lx = -lx
-            o = cv2.remap(tex, ((s["w"] / 2 + lx) * f - .5 * (1 - f)).astype(np.float32),
-                          ((s["h"] / 2 - ly) * f - .5 * (1 - f)).astype(np.float32),
-                          cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
-            acc = o if acc is None else acc + o
-        acc = np.clip(acc * (k / len(smp)), 0, 1)
+            ax, ay = f * m * un * ca, f * m * un * sa          # src_x = ax*X + ay*Y + a0
+            a0 = f * s["w"] / 2 - .5 * (1 - f) - ax * sx - ay * sy
+            bx, by = f * un * sa, -f * un * ca                 # src_y = bx*X + by*Y + b0
+            b0 = f * s["h"] / 2 - .5 * (1 - f) - bx * sx - by * sy
+            M = np.array([[(ax * Xi + ay * Yi) * st, (ax * Xj + ay * Yj) * st, ax * Xb + ay * Yb + a0],
+                          [(bx * Xi + by * Yi) * st, (bx * Xj + by * Yj) * st, bx * Xb + by * Yb + b0]], np.float64)
+            o = cv2.warpAffine(tex, M, size, flags=inter | cv2.WARP_INVERSE_MAP, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            acc = o if acc is None else cv2.add(acc, o)
+        if st == 2: acc = cv2.resize(acc, (c1 - c0, r1 - r0), interpolation=cv2.INTER_LINEAR)
+        # clouds combine like light (screen): reg = 1 - (1 - reg) * (1 - acc*k), done in place
+        acc *= -(k / len(smp)); acc += 1.0; np.clip(acc, 0, 1, out=acc)
         reg = rgb[r0:r1, c0:c1]
-        reg[...] = 1 - (1 - reg) * (1 - acc)                   # clouds combine like light (screen)
+        reg -= 1.0; reg *= acc; reg += 1.0
 
     def render(self, Sf, t, shutter):
         rgb = np.zeros((Sf["H"], Sf["W"], 3), np.float32)
@@ -184,7 +207,7 @@ class Clouds:
                 if D < 60 or D > D_FAR: continue
                 D1 = max(D - V * shutter, 1.0)
                 move = (np.hypot(c["x"], c["y"]) + c["R"]) * abs(1 / D1 - 1 / D) / Sf["dp"]
-                ns = int(np.clip(np.ceil(move / 1.5), 1, 8))
+                ns = int(np.clip(np.ceil(move / (1.5 if c["vid"] else 4.0)), 1, 6 if c["vid"] else 3))
                 smp = []
                 for j in range(ns):
                     tt = t + shutter * (j + .5) / ns
