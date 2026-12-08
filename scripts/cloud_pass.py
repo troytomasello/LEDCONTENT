@@ -1,88 +1,150 @@
-"""Morphing ice clouds pass-by (v02): Easter-egg OVERLAY (cloud on black, for a Screen/Add layer).
-Troy's looping AI clip of a teal ice cloud on black (locked camera, gently morphing) becomes SEVEN clouds scattered
-around the flight path. They emerge together as specks, grow in true perspective with the star flow and sweep past
-the ship within a few seconds of each other. Each cloud plays the clip from a different point, mirrored / rolled /
-sized differently, so they don't read as copies, and all keep morphing.
+"""Ice cloud field fly-through (v03): Easter-egg OVERLAY (cloud on black, for a Screen/Add layer).
+The whole screen fills with teal ice clouds at many depths from the first seconds; we fly forward at a steady speed
+and they come at us and stream past on every side until the field thins out.
+  - Main area: Troy's looping AI clips of morphing ice clouds (frames=DIR1,DIR2), each instance started at a
+    different point in the loop, mirrored / rolled / sized differently.
+  - Outer areas and far depth: PROCEDURAL soft nebula puffs (cheap, generated once, no source resolution limit),
+    with one or two video clouds peppered in.
+Ceiling and house left: clouds whose path leaves the main screen through the top cross the ceiling, those that
+leave through the left edge cross house left. There we are inside the cloud: drawn much larger than the surface,
+softened, swelling as it goes by.
 
-Ceiling and house left: clouds above the flight path cross the ceiling, clouds to the left cross house left.
-There we are INSIDE the cloud: it is drawn several times larger than the surface (only part of it is ever in view),
-softened, and it swells as it goes by, so it reads as flying through mist rather than a picture sliding past.
-
-usage: cloud_pass.py OUT.mp4 SURFACE W H frames=DIR [fps=60] [preview] [lo= hi=] [tex=1.0]
-       cloud_pass.py OUT.mp4 allscreens BG_A BG_B BG_CEIL frames=DIR [tex=0.5] [lo= hi=] [test times=..]
-SURFACE = A | B | CEIL | CEILMAP (give 960 4800).  frames=DIR holds the clip as numbered PNGs.
+usage: cloud_pass.py OUT.mp4 SURFACE W H frames=DIR1,DIR2 [fps=60] [preview] [lo= hi=] [tex=1.0]
+       cloud_pass.py OUT.mp4 allscreens BG_A BG_B BG_CEIL frames=DIR1,DIR2 [tex=0.5] [lo= hi=] [test times=..]
+SURFACE = A | B | CEIL | CEILMAP (give 960 4800).  Each DIR holds one clip as numbered PNGs.
 """
 import os, sys, glob, subprocess, numpy as np, cv2
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from ice_field import ss, flight, flight_inv, surface, tone, u8, enc264, A_HALF, C_L
+from ice_field import ss, surface, tone, u8, enc264, A_HALF, C_L
 
-CLIP_S = 34.0
-FADE_IN, FADE_OUT = 2.5, 2.5
-T_PASS = 21.0            # when the first cloud's plane reaches the viewer
-V = 3000.0
-SRC_FPS = 24.0
-RATE = 1.0               # morph speed relative to the source clip
-GAIN = 0.85
-# (x, y) world units from the flight path, delay in s of flight after the first, frame half-width
-CLOUDS = [(-4300, 950, 0.0, 4300), (4700, 1500, 0.6, 3900), (-3300, -2000, 1.2, 3600), (3700, -1700, 1.9, 4100),
-          (-900, 2700, 2.5, 3400), (6800, -300, 3.1, 4400), (-6600, 2300, 3.7, 4000)]
+CLIP_S = 38.0
+FADE_IN, FADE_OUT = 2.0, 3.0
+V = 3000.0               # steady flight speed, world units (A pixels at the screen plane) per second
+D_FAR = 42000.0          # clouds fade up out of the distance from here (14 s before they reach us)
+LAST_Z = V * (CLIP_S - 7)        # nothing new arrives after this: the field thins out before the fade
+N_VIDEO, N_PROC = 15, 60
+SRC_FPS, RATE = 24.0, 1.0
+GAIN, PROC_GAIN = 0.7, 0.45
 # ceiling / house left: inside the cloud
-SIDE_SPEED = 900.0       # px/s along the surface
-CEIL_R, B_R = 3000.0, 3800.0     # half-width (px) of the source frame when it arrives; grows by SIDE_GROW while crossing
+SIDE_SPEED = 900.0
+CEIL_R, B_R = 3000.0, 3800.0
 SIDE_GROW = 0.45
-SIDE_SOFT = 2            # extra mip levels (each halves the detail): "blurred a little"
-SIDE_GAIN = 0.45
+SIDE_SOFT = 2
+SIDE_GAIN = 0.3
+DEEP = np.array([.03, .22, .34], np.float32); MID = np.array([.20, .62, .74], np.float32); LIGHT = np.array([.72, .95, 1.0], np.float32)
+
+
+def noise(r, h, w, beta, lo, hi):
+    fy = np.fft.fftfreq(h)[:, None] * h; fx = np.fft.rfftfreq(w)[None, :] * h
+    f = np.hypot(fx, fy); f[0, 0] = 1
+    sp = (r.standard_normal(f.shape) + 1j * r.standard_normal(f.shape)) * f ** -beta
+    sp *= (1 - np.exp(-(f / lo) ** 2)) * np.exp(-(f / hi) ** 2); sp[0, 0] = 0
+    n = np.fft.irfft2(sp, s=(h, w))
+    a, b = np.percentile(n, [1, 99])
+    return np.clip((n - a) / (b - a), 0, 1).astype(np.float32)
+
+
+def puff(seed, h=448, w=768):
+    """One procedural soft nebula puff on black (premultiplied RGB), irregular outline, wispy inside."""
+    r = np.random.default_rng(seed)
+    yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+    big = noise(r, h, w, 2.2, 1.2, 7); wx = noise(r, h, w, 2.0, 2, 10) - .5; wy = noise(r, h, w, 2.0, 2, 10) - .5
+    fil = noise(r, h, w, 1.9, 2.5, 14); fine = noise(r, h, w, 1.7, 6, 60)
+    mx, my = xx + 90 * wx, yy + 90 * wy
+    fil = cv2.remap(fil, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    fine = cv2.remap(fine, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REFLECT)
+    rad = np.hypot((xx - w / 2) / (w * .40), (yy - h / 2) / (h * .36)) + .55 * (big - .5) + .25 * wx
+    env = ss(1.0, .25, rad)
+    # soft billows, no thin ridge lines (those read as artificial 'fingerprints' when a puff is close)
+    bil = ss(.25, .85, .6 * fil + .4 * fine)
+    d = env * (.18 + .95 * bil) * ss(.2, .7, big * .6 + env * .6)
+    d = cv2.GaussianBlur(np.clip(d, 0, 1.2), (0, 0), 2.5)[..., None]
+    col = DEEP + (MID - DEEP) * ss(0, .45, d) + (LIGHT - MID) * ss(.5, 1.1, d)
+    return (col * np.clip(d * 1.15, 0, 1)).astype(np.float32)
+
+
+def mips(im):
+    pyr = [im]
+    while pyr[-1].shape[1] > 48: pyr.append(cv2.pyrDown(pyr[-1]))
+    return pyr
 
 
 class Clouds:
-    def __init__(self, frames_dir, tex):
-        fs = sorted(glob.glob(os.path.join(frames_dir, "*.png")))
-        a, b = cv2.imread(fs[0]).astype(np.float32), cv2.imread(fs[-1]).astype(np.float32)
-        if np.abs(a - b).mean() < 3: fs = fs[:-1]            # last frame repeats the first: drop it for a clean cycle
-        self.F = []
-        for f in fs:
-            im = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2RGB)
-            if tex != 1.0: im = cv2.resize(im, None, fx=tex, fy=tex, interpolation=cv2.INTER_AREA)
-            self.F.append(im)
-        self.n = len(self.F)
-        h, w = self.F[0].shape[:2]
-        self.half, self.cx, self.cy = w / 2.0, w / 2.0, h / 2.0
-        yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-        self.feather = ss(2, 40 * tex + 4, np.minimum.reduce([xx, w - 1 - xx, yy, h - 1 - yy]))[..., None]
-        r = np.random.default_rng(3)
+    def __init__(self, frame_dirs, tex):
+        self.src = []
+        for d in frame_dirs:                                   # video sources
+            fs = sorted(glob.glob(os.path.join(d, "*.png")))
+            a, b = cv2.imread(fs[0]).astype(np.float32), cv2.imread(fs[-1]).astype(np.float32)
+            if np.abs(a - b).mean() < 3: fs = fs[:-1]          # last frame repeats the first
+            F = []
+            for f in fs:
+                im = cv2.cvtColor(cv2.imread(f), cv2.COLOR_BGR2RGB)
+                if tex != 1.0: im = cv2.resize(im, None, fx=tex, fy=tex, interpolation=cv2.INTER_AREA)
+                F.append(im)
+            h, w = F[0].shape[:2]
+            yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
+            self.src.append(dict(F=F, n=len(F), w=w, h=h,
+                                 feather=ss(2, 40 * tex + 4, np.minimum.reduce([xx, w - 1 - xx, yy, h - 1 - yy]))[..., None]))
+        self.nvid = len(self.src)
+        for k in range(6):                                     # procedural sources
+            p = puff(500 + k)
+            self.src.append(dict(pyr=mips(p), w=p.shape[1], h=p.shape[0]))
+        r = np.random.default_rng(11)
         self.C = []
-        for k, (x, y, dt, R) in enumerate(CLOUDS):
-            c = dict(x=float(x), y=float(y), z=V * dt, R=float(R), toff=k * 8.0 / len(CLOUDS) + r.uniform(0, 1),
-                     mirror=bool(k % 2), roll0=r.uniform(-.5, .5), roll=np.radians(r.uniform(.3, .8)) * (1 if r.integers(2) else -1),
-                     sroll=r.uniform(-.35, .35))
-            # when its centre leaves A through the top edge (-> ceiling) / left edge (-> house left)
-            c["t_ceil"] = T_PASS - flight_inv((y / A_HALF[1] - c["z"]) / V) if y > 0 else None
-            c["t_b"] = T_PASS - flight_inv((-x / A_HALF[0] - c["z"]) / V) if x < 0 else None
-            c["cross_c"] = float(np.clip(x / 4500 * 380, -420, 420))
-            c["cross_b"] = float(np.clip(y / 2500 * 200, -230, 230))
-            self.C.append(c)
-        self._cache = {}
-        print(f"{self.n} frames {w}x{h}, {len(self.C)} clouds", flush=True)
 
-    def frame(self, t):
-        """Source clip at time t (looped, linear blend between frames), float RGB + mips. Cached per render call."""
-        p = (t * SRC_FPS * RATE) % self.n
-        key = round(p, 4)
+        def add(z0, u, v, R, s, vid):
+            # the distance at which it sits where (u, v) says: near ones fill the outer screen late, far ones early.
+            # Far-placed clouds are made bigger, so the distance is never empty.
+            Dref = min(z0, r.uniform(9000.0, 30000.0))
+            R = R * float(np.clip(Dref / 14000.0, .85, 1.9))
+            x, y = u * A_HALF[0] * Dref, v * A_HALF[1] * Dref
+            m = np.hypot(x / 2600, y / 1500)                   # keep a clear lane down the middle
+            if m < 1: x, y = x / max(m, .2), y / max(m, .2)
+            c = dict(x=float(x), y=float(y), z0=float(z0), R=float(R), src=s, vid=vid,
+                     toff=float(r.integers(3)) * 8 / 3 if vid else 0.0, mirror=bool(r.integers(2)),
+                     roll0=r.uniform(-.6, .6) if vid else r.uniform(0, 6.28),
+                     roll=np.radians(r.uniform(.3, .9)) * (1 if r.integers(2) else -1), sroll=r.uniform(-.35, .35),
+                     gain=r.uniform(.8, 1.0))
+            ex_top = y / A_HALF[1] if y > 0 else -1; ex_left = -x / A_HALF[0] if x < 0 else -1
+            ex_other = max(-y / A_HALF[1], x / A_HALF[0])
+            c["t_ceil"] = (z0 - ex_top) / V if ex_top >= max(ex_left, ex_other) else None       # leaves through the top first
+            c["t_b"] = (z0 - ex_left) / V if ex_left >= max(ex_top, ex_other) else None         # leaves through the left first
+            c["cross_c"] = float(np.clip(x / 4500 * 380, -420, 420)); c["cross_b"] = float(np.clip(y / 2500 * 200, -230, 230))
+            self.C.append(c)
+
+        zs = np.sort(r.uniform(7000, LAST_Z + 12000, N_VIDEO))
+        for k, z0 in enumerate(zs):                            # video clouds: main area (two of them far out)
+            outer = k in (4, 10)
+            u, v = (r.uniform(-1.25, 1.25), r.uniform(-1.3, 1.3)) if outer else (r.uniform(-.72, .72), r.uniform(-.8, .8))
+            add(z0, u, v, r.uniform(3300, 4500), k % self.nvid, True)
+        for k, z0 in enumerate(np.sort(r.uniform(5000, LAST_Z + 16000, N_PROC))):
+            while True:                                        # procedural puffs: outer areas of the view
+                u, v = r.uniform(-1.35, 1.35), r.uniform(-1.5, 1.5)
+                if max(abs(u) / .62, abs(v) / .7) > 1: break
+            add(z0, u, v, r.uniform(2600, 5200), self.nvid + k % 6, False)
+        self.C.sort(key=lambda q: -q["z0"])
+        self._cache = {}
+        print(f"{self.nvid} clips, {len(self.C)} clouds", flush=True)
+
+    def pyr(self, c, t):
+        s = self.src[c["src"]]
+        if not c["vid"]: return s["pyr"]
+        p = ((t + c["toff"]) * SRC_FPS * RATE) % s["n"]
+        key = (c["src"], round(p, 4))
         if key not in self._cache:
             i = int(p); f = p - i
-            im = (self.F[i].astype(np.float32) * (1 - f) + self.F[(i + 1) % self.n].astype(np.float32) * f) / 255.0
-            im = np.clip((im - 2 / 255) / (1 - 2 / 255), 0, 1) * self.feather
-            pyr = [im]
-            while pyr[-1].shape[1] > 48: pyr.append(cv2.pyrDown(pyr[-1]))
-            if len(self._cache) > 2 * len(self.C): self._cache.clear()
-            self._cache[key] = pyr
+            im = (s["F"][i].astype(np.float32) * (1 - f) + s["F"][(i + 1) % s["n"]].astype(np.float32) * f) / 255.0
+            im = np.clip((im - 2 / 255) / (1 - 2 / 255), 0, 1) * s["feather"]
+            if len(self._cache) > 8: self._cache.clear()
+            self._cache[key] = mips(im)
         return self._cache[key]
 
     def _draw(self, rgb, Sf, c, t, smp, k, soft):
+        s = self.src[c["src"]]; half = s["w"] / 2.0
         cx, cy, unit, _ = smp[len(smp) // 2]
-        rr = 1.25 * self.half / unit
+        rr = 1.25 * half / unit
         if cx + rr < Sf["lo"][0] or cx - rr > Sf["hi"][0] or cy + rr < Sf["lo"][1] or cy - rr > Sf["hi"][1]: return
         g = 8
         sub = (Sf["X"][::g, ::g] - cx) ** 2 + (Sf["Y"][::g, ::g] - cy) ** 2 < rr * rr
@@ -91,9 +153,9 @@ class Clouds:
         r0, r1 = max(0, rows[0] * g - g), min(Sf["H"], rows[-1] * g + 2 * g)
         c0, c1 = max(0, cols[0] * g - g), min(Sf["W"], cols[-1] * g + 2 * g)
         Xw, Yw = Sf["X"][r0:r1, c0:c1], Sf["Y"][r0:r1, c0:c1]
-        pyr = self.frame(t + c["toff"])
+        pyr = self.pyr(c, t)
         lv = int(np.clip(np.floor(np.log2(max(unit * Sf["dp"], 1e-3)) + .25), 0, len(pyr) - 1))
-        lv = min(lv + soft, len(pyr) - 1) if soft else lv
+        if soft: lv = min(lv + (soft if c["vid"] else 1), len(pyr) - 1)
         tex = pyr[lv]; f = 2.0 ** -lv
         acc = None
         for (sx, sy, un, ang) in smp:
@@ -101,45 +163,47 @@ class Clouds:
             wx = (Xw - sx) * un; wy = (Yw - sy) * un
             lx = wx * ca + wy * sa; ly = wy * ca - wx * sa
             if c["mirror"]: lx = -lx
-            # -0.5: pyrDown levels are sampled at pixel centres
-            o = cv2.remap(tex, ((self.cx + lx) * f - .5 * (1 - f)).astype(np.float32),
-                          ((self.cy - ly) * f - .5 * (1 - f)).astype(np.float32),
-                          cv2.INTER_CUBIC if soft else cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+            o = cv2.remap(tex, ((s["w"] / 2 + lx) * f - .5 * (1 - f)).astype(np.float32),
+                          ((s["h"] / 2 - ly) * f - .5 * (1 - f)).astype(np.float32),
+                          cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
             acc = o if acc is None else acc + o
         acc = np.clip(acc * (k / len(smp)), 0, 1)
         reg = rgb[r0:r1, c0:c1]
-        reg[...] = 1 - (1 - reg) * (1 - acc)                 # clouds combine like light (screen)
+        reg[...] = 1 - (1 - reg) * (1 - acc)                   # clouds combine like light (screen)
 
     def render(self, Sf, t, shutter):
         rgb = np.zeros((Sf["H"], Sf["W"], 3), np.float32)
         fade = float(ss(0, FADE_IN, t)) * float(ss(CLIP_S, CLIP_S - FADE_OUT, t))
         if fade <= 0: return rgb
-        cz = -V * flight(T_PASS - t)
-        for c in sorted(self.C, key=lambda q: -q["z"]):
-            if Sf["name"] == "A":
-                D = c["z"] - cz
-                if D < 60: continue
-                D1 = max(c["z"] + V * flight(T_PASS - t - shutter), 1.0)
-                move = (abs(c["x"]) + c["R"]) * abs(1 / D1 - 1 / D) / Sf["dp"]
+        isA = Sf["name"] == "A"; isB = Sf["name"] == "B"
+        for c in self.C:
+            s = self.src[c["src"]]; half = s["w"] / 2.0
+            g0 = (GAIN if c["vid"] else PROC_GAIN) * c["gain"]
+            if isA:
+                D = c["z0"] - V * t
+                if D < 60 or D > D_FAR: continue
+                D1 = max(D - V * shutter, 1.0)
+                move = (np.hypot(c["x"], c["y"]) + c["R"]) * abs(1 / D1 - 1 / D) / Sf["dp"]
                 ns = int(np.clip(np.ceil(move / 1.5), 1, 8))
                 smp = []
                 for j in range(ns):
                     tt = t + shutter * (j + .5) / ns
-                    Dj = max(c["z"] + V * flight(T_PASS - tt), 1.0)
-                    smp.append((c["x"] / Dj, c["y"] / Dj, self.half / c["R"] * Dj, c["roll0"] + c["roll"] * tt))
-                self._draw(rgb, Sf, c, t, smp, GAIN * fade * float(ss(0, 500, D)), 0)
+                    Dj = max(c["z0"] - V * tt, 1.0)
+                    smp.append((c["x"] / Dj, c["y"] / Dj, half / c["R"] * Dj, c["roll0"] + c["roll"] * tt))
+                k = g0 * fade * float(ss(D_FAR, .62 * D_FAR, D)) * float(ss(300, 3300, D)) * (.6 + .4 * float(ss(.8 * D_FAR, .25 * D_FAR, D)))
+                self._draw(rgb, Sf, c, t, smp, k, 0)
             else:
-                isB = Sf["name"] == "B"
                 t0 = c["t_b"] if isB else c["t_ceil"]
                 if t0 is None: continue
                 base = (B_R if isB else CEIL_R) * c["R"] / 4000.0
+                if t < t0 - 1 or SIDE_SPEED * (t - t0) > 2.2 * base + C_L + 4000: continue
                 smp = []
                 for j in range(2):
                     tt = t + shutter * (j + .5) / 2
-                    s = SIDE_SPEED * (tt - t0) - 0.55 * base            # leading edge arrives as it leaves the main screen
+                    sa_ = SIDE_SPEED * (tt - t0) - 0.55 * base
                     Rpx = base * (1 + SIDE_GROW * np.clip((tt - t0) * SIDE_SPEED / (C_L + base), 0, 1.5))
-                    smp.append((c["cross_b"] if isB else c["cross_c"], s, self.half / Rpx, np.pi / 2 + c["sroll"] + c["roll"] * tt))
-                self._draw(rgb, Sf, c, t, smp, SIDE_GAIN * fade, SIDE_SOFT)
+                    smp.append((c["cross_b"] if isB else c["cross_c"], sa_, half / Rpx, np.pi / 2 + c["sroll"] + c["roll"] * tt))
+                self._draw(rgb, Sf, c, t, smp, SIDE_GAIN * g0 / GAIN * fade, SIDE_SOFT)
         return rgb
 
 
@@ -150,9 +214,10 @@ if __name__ == "__main__":
     has = lambda k: any(f.startswith(k + "=") for f in FL)
     opt = lambda k, d: type(d)([f.split("=", 1)[1] for f in FL if f.startswith(k + "=")][0]) if has(k) else d
     TEST = "test" in FL
+    DIRS = opt("frames", "").split(",")
 
     if SURF == "allscreens":
-        C = Clouds(opt("frames", ""), opt("tex", 0.5))
+        C = Clouds(DIRS, opt("tex", 0.5))
         FPS = 30
         dims = [(1280, 512), (1280, 202), (1280, 256)]
         SS = [surface(n, w, h) for n, (w, h) in zip(("A", "B", "CEIL"), dims)]
@@ -186,7 +251,7 @@ if __name__ == "__main__":
 
     W, H = int(FL[0]), int(FL[1])
     FPS = opt("fps", 60)
-    C = Clouds(opt("frames", ""), opt("tex", 1.0))
+    C = Clouds(DIRS, opt("tex", 1.0))
     LO, HI = opt("lo", 0), opt("hi", 0) or int(round(CLIP_S * FPS))
     S_ = surface("CEILPHYS" if SURF == "CEILMAP" else SURF, W, H)
     tmp = OUTF + ".tmp.mp4"
