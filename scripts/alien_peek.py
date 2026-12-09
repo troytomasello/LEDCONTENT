@@ -51,9 +51,27 @@ def src(i):                                       # joined source frame (uint8 R
     return (fa[i] * (1 - w) + fb[i - NA + XF] * w + .5).astype(np.uint8)
 
 
-# output scale: the 16:9 source frame is scaled to the output width
-k = W / sw
-tw, th = W, int(round(sh * k))
+# highest point of the aliens over the whole clip (source rows), from a quick key of every 3rd frame
+def top_row():
+    t = sh
+    for i in range(0, N, 3):
+        f = src(i).astype(np.float32) / 255
+        a = (f[..., 1] - np.maximum(f[..., 0], f[..., 2])) < (K_LO + K_HI) / 2
+        rows = np.nonzero(a.sum(1) > 3)[0]
+        if len(rows): t = min(t, rows[0])
+    return int(t)
+
+# output scale. Masters: the 16:9 source frame is scaled to the output width (nothing cropped).
+# Preview: scaled so the whole clip fits the screen height with a TOPPAD margin above the highest point,
+# bottom-anchored and centred left-right (the operator scales/places the real overlay in disguise).
+TOPPAD = float(kv.get("toppad", 0.04))
+if PREVIEW:
+    TOP = top_row()
+    k = min(W / sw, H * (1 - TOPPAD) / (sh - TOP))
+    print(f"highest point: source row {TOP} of {sh}; preview scale {k:.3f}", flush=True)
+else:
+    k = W / sw
+tw, th = int(round(sw * k)), int(round(sh * k))
 
 
 def key(f8):                                      # uint8 RGB (source size) -> premultiplied RGB + alpha at tw x th
@@ -116,7 +134,7 @@ if "still" in kv:
     sys.exit()
 
 if PREVIEW:                                       # frame scaled to the screen width, bottom-anchored
-    y0 = H - th
+    y0 = H - th; x0 = (W - tw) // 2
     bg = subprocess.Popen(["ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", PREVIEW, "-vf", f"scale={W}:{H},fps={FPS}",
                            "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
     enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
@@ -127,7 +145,7 @@ if PREVIEW:                                       # frame scaled to the screen w
         f = frame(j)
         ys, ye = max(y0, 0), H; fs = ys - y0
         rgb, a = f[fs:, :, :3], f[fs:, :, 3:]
-        b[ys:ye] = b[ys:ye] * (1 - a) + rgb
+        b[ys:ye, x0:x0 + tw] = b[ys:ye, x0:x0 + tw] * (1 - a) + rgb
         enc.stdin.write((np.clip(b, 0, 1) * 255 + .5).astype(np.uint8).tobytes())
     enc.stdin.close(); enc.wait(); bg.kill()
 elif "prores" in flags:
