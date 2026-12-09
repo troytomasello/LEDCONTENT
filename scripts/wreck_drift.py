@@ -88,13 +88,24 @@ def grade(f):
 
 px = th / 1080 * 1.0                              # one source pixel in working pixels
 kclose = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, int(9 * px) | 1),) * 2)
+# matte controls (v04, after Troy saw black fringes over blue):
+#  KLO/KHI  soft brightness key: clear at or below KLO, solid at or above KHI (dark edge pixels go see-through)
+#  THR      brightness that counts as "object" for the solid silhouette
+#  CHOKE    the solid silhouette is shrunk by this many source pixels, so its edge sits inside the object
+#           and the soft key alone decides the outline (dark rims fade instead of staying opaque)
+KLO, KHI = float(kv.get("klo", 0.02)), float(kv.get("khi", 0.12))
+THR = float(kv.get("thr", 0.035))
+CHOKE = float(kv.get("choke", 0))
+kchoke = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(1, int(2 * CHOKE * px) | 1),) * 2) if CHOKE > 0 else None
 def matte(g):
     l = g.max(2)
-    soft = np.clip((l - 0.02) / 0.10, 0, 1); soft = soft * soft * (3 - 2 * soft)
-    hard = (l > 0.035).astype(np.uint8)
+    soft = np.clip((l - KLO) / (KHI - KLO), 0, 1); soft = soft * soft * (3 - 2 * soft)
+    hard = (l > THR).astype(np.uint8)
     hard = cv2.morphologyEx(hard, cv2.MORPH_CLOSE, kclose)
-    solid = binary_fill_holes(hard).astype(np.float32)
-    solid = cv2.GaussianBlur(solid, (0, 0), max(0.6, 1.2 * px))
+    solid = binary_fill_holes(hard).astype(np.uint8)
+    if kchoke is not None:
+        solid = cv2.erode(solid, kchoke)
+    solid = cv2.GaussianBlur(solid.astype(np.float32), (0, 0), max(0.6, 1.2 * px))
     return np.maximum(soft, solid)
 
 
@@ -163,6 +174,15 @@ def fill(j):                                                # -> premultiplied R
 lo, hi = int(kv.get("lo", 0)), int(kv.get("hi", NF))
 print(f"source {N} frames {tw}x{th} on screen, {DUR:.2f} s = {NF} frames at {FPS} fps, "
       f"path {DIST:.0f} px at {np.degrees(np.arctan2(dv[1], dv[0])):.0f} deg, speed {DIST / DUR:.1f} px/s", flush=True)
+
+if "still" in kv:                                          # check frame over a flat colour, cropped to the object
+    j = int(round(float(kv["still"]) * FPS)); col = np.array([0.0, 0.6, 1.0], np.float32)
+    f = fill(j); rgb, a = f[..., :3], f[..., 3:]
+    o = col * (1 - a) + rgb
+    ys, xs = np.nonzero(a[..., 0] > 0.01)
+    y0, y1, x0_, x1 = max(ys.min() - 20, 0), ys.max() + 20, max(xs.min() - 20, 0), xs.max() + 20
+    cv2.imwrite(OUT, cv2.cvtColor((np.clip(o[y0:y1, x0_:x1], 0, 1) * 255 + .5).astype(np.uint8), cv2.COLOR_RGB2BGR))
+    sys.exit()
 
 if PREVIEW:
     bg = subprocess.Popen(["ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", PREVIEW, "-vf", f"scale={W}:{H},fps={FPS}",
