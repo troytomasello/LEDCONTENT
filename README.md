@@ -1,6 +1,6 @@
 # Retro 70s Space Party: LED Content (handoff notes)
 
-Everything a new chat needs to pick this project up. Last updated 2026-12-02.
+Everything a new chat needs to pick this project up. Last updated 2026-12-09.
 
 > **2026-11-13: the client dropped screen C (house right, 1728 × 576).** Don't make content for it. The active package is **A (upstage), B (house left) and the ceiling**. C's files were removed from the repo (they remain in the git history).
 
@@ -112,6 +112,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
   - Draw masks with the Pen tool with the layer selected (otherwise AE makes shape layers).
   - Cabin lighting changes use Exposure effects with expressions, not Opacity: strobe-style whole-room flicker, random blinking for small lights, the light floor raised about 50%, and very dark a couple of seconds before the end. In People Warp Speed the cabin blacks out from 13 s to 17.75 s.
   - Export ProRes 4444 with RGB + Alpha as .mov, with the background layer hidden. Test over a red solid. Straight vs premultiplied alpha is still to confirm with the operator.
+- **People Warp Speed changes discussed 2026-12-08 (Troy's side, not verified by Claude):** Troy rendered a new base video and swapped it into the existing comp (Alt/Option-drag onto the layer keeps Keylight, masks and expressions). He has one overlay layer that follows the base layer's Exposure through Edit › Copy with Property Links (a plain paste would flicker on a different random pattern); it needed its own extra Exposure keyframed to about −10 to reach black. He asked for the cabin to go dark about 1.5 s earlier (**11.5 s instead of 13 s**) and the flicker peaks at 90% (−0.15 stops). The original expression was never saved, so Claude supplied a replacement (flicker 3 changes/s between −1.0 and +0.15 stops, 0.5 s fall to −12 at 11.5 s, stays dark to the end). Whether Troy used it or edited his own is unknown: ask before assuming the blackout time.
 - **Prompts:** keep the camera locked off; animate only the crew (subtle), the lights and the screens; for warp moments, screens and lights go "crazy" and the cabin lights go dark at the end.
 
 ### 4d. File transfer
