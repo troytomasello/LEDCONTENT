@@ -4,7 +4,7 @@ so the operator can place the frame anywhere on any screen.
 
 usage:
   helmet_float.py SRC OUT W H [preview=BG.mp4] [test=t1,t2,..] [dur=20] [margin=0.06] [sway=0.035]
-                  [roll=5] [slow=1] [fps=60] [prores [premult]] [matte] [lo= hi=]
+                  [roll=5] [size=1] [slow=1] [fps=60] [prores [premult]] [matte] [lo= hi=]
 
   SRC      green-screen clip, camera locked, last frame flows into the first (tumble loop)
   dur      seconds for the pass: starts fully below the bottom edge, ends fully above the top
@@ -12,7 +12,8 @@ usage:
   sway     gentle side-to-side drift, fraction of W (one slow S across the pass)
   roll     gentle 2D rock, +/- degrees (slow, out of step with the sway)
   slow     tumble slower than the source (optical-flow in-betweens); 1 = source speed
-  The object size is fitted automatically: as large as possible while staying inside the margins.
+  size     object size as a fraction of the largest that fits inside the margins (1 = fill the width;
+           v02 = 0.15). It never crosses the sides at any size <= 1.
   preview  composite over a background clip (looped, scaled to W x H) -> H.264 30 fps, CRF 24
   test     write PNG stills at these times (over black | over red) next to OUT
 Master: H.265 10-bit fill premultiplied on black (+ `matte` = greyscale _MATTE file), or `prores`
@@ -36,6 +37,7 @@ DUR = float(kv.get("dur", 20))
 MARGIN = float(kv.get("margin", 0.06))
 SWAY = float(kv.get("sway", 0.035))
 ROLL = float(kv.get("roll", 5))
+SIZE = float(kv.get("size", 1.0))   # fraction of the largest size that fits the margins
 SLOW = float(kv.get("slow", 1))
 FPS = int(kv.get("fps", 30 if PREVIEW else 60))
 
@@ -149,10 +151,11 @@ for j, t in enumerate(ts):
     ext[j] = X.min() - 1, X.max() + 1, Y.min() - 1, Y.max() + 1
 half = W / 2 - MARGIN * W
 sw_t = sway(ts)
-SCALE = float(min(((half - sw_t) / ext[:, 1]).min(), ((half + sw_t) / -ext[:, 0]).min()))
+FIT = float(min(((half - sw_t) / ext[:, 1]).min(), ((half + sw_t) / -ext[:, 0]).min()))
+SCALE = FIT * SIZE
 Y0 = H + SCALE * -ext[:, 2].min() + 2           # pivot when the object is fully below the bottom
 Y1 = -SCALE * ext[:, 3].max() - 2               # pivot when fully above the top
-print(f"scale {SCALE:.3f} (object up to {SCALE * (ext[:,1]-ext[:,0]).max():.0f} px wide in {W}), "
+print(f"scale {SCALE:.3f} = {SIZE} x fit {FIT:.3f} (object up to {SCALE * (ext[:,1]-ext[:,0]).max():.0f} px wide in {W}), "
       f"rise {Y0 - Y1:.0f} px in {DUR:.1f} s = {(Y0 - Y1) / DUR:.0f} px/s, {NF} frames at {FPS} fps", flush=True)
 
 
