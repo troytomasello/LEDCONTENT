@@ -328,7 +328,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 7b. **Floating helmet (section 4j):** v02 mastered 2026-12-09 (1080 × 1920, 20 s, fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`).
 7c. **Floating astronaut (section 4k):** v02 mastered 2026-12-09 (house left 3648 × 576, 34.5 s, fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`).
 7d. **Alien peek (section 4l):** v02 mastered 2026-12-09 (1920 × 1080, 15.5 s, fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`).
-7e. **Freighter fly-over (section 4m):** prompts given 2026-12-09 (two Nano Banana stills on green + two hovering Flow clips); waiting on Troy's sources.
+7e. **Freighter fly-over (section 4m):** disc version, prompts given 2026-12-09 (two Nano Banana stills on green + two hovering Flow clips); waiting on Troy's sources.
 8. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
    - **Distant space station (section 4f):** in planning. Waiting on Troy: build route (Claude blockout vs C4D render), path (A only, or A then house left), and station style (wheel or modular). Ask the operator whether a matte file can mask an overlay on black.
 9. **Possible next steps:**
