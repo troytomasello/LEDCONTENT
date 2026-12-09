@@ -3,7 +3,7 @@ and ending on the same pose, chained one after another and floated slowly right 
 (house left by default), entering fully off the right edge and leaving fully off the left.
 
 usage:
-  astro_float.py OUT W H clips=A.mp4,B.mp4,C.mp4 [order=1,2,3,1,2] [height=0.35] [y=0.52] [bob=0.05]
+  astro_float.py OUT W H clips=A.mp4,B.mp4,C.mp4 [order=1,2,3,1,2] [height=0.35] [y=0.52 | yin= yout=] [bob=0.05]
                  [roll=4] [tail=1.5] [tailspeed=2] [head=0.75] [headspeed=2] [bridge=0.2] [preview=BG.mp4] [test=t1,..] [fps=60] [matte] [prores [premult]]
                  [lo= hi=] [ltr]
 
@@ -12,7 +12,7 @@ usage:
              there); head/headspeed do the same for the slow first moments; speed changes ease over 0.5 s;
   bridge     seconds of optical-flow morph from each clip's last frame into the next clip's first
   height     the astronaut's height (median over the clips, as keyed) as a fraction of H
-  y          centre height, fraction of H; bob = slow up/down drift, fraction of H; roll = gentle rock, +/- deg
+  y          centre height, fraction of H (yin/yout: drift from one to the other across the pass); bob = slow up/down drift, fraction of H; roll = gentle rock, +/- deg
   The crossing lasts exactly as long as the chained clips; ltr = left -> right instead.
   preview    composite (over, uses the matte) on a looped background clip -> H.264 30 fps CRF 24
 Masters as helmet_float.py: H.265 10-bit fill premultiplied on black (+ `matte` = _MATTE file), or `prores`.
@@ -34,6 +34,8 @@ CLIPS = kv["clips"].split(",")
 ORDER = [int(v) - 1 for v in kv.get("order", "1,2,3,1,2").split(",")]
 HEIGHT = float(kv.get("height", 0.35))
 YC = float(kv.get("y", 0.52))
+Y_IN = float(kv.get("yin", YC))    # centre height at entry / exit (fraction of H); y = both
+Y_OUT = float(kv.get("yout", YC))
 BOB = float(kv.get("bob", 0.05))
 ROLL = float(kv.get("roll", 4))
 TAIL = float(kv.get("tail", 1.5))
@@ -180,11 +182,14 @@ R = SCALE * float(np.hypot(np.maximum(PIV[0] - ext[:, 0], ext[:, 1] - PIV[0]),
 X0, X1 = (W + R, -R) if not LTR else (-R, W + R)
 def path(t):
     x = X0 + (X1 - X0) * t / DUR
-    y = H * (YC + BOB * np.sin(2 * np.pi * t / (DUR * 0.55) + 0.6))
+    y = H * (Y_IN + (Y_OUT - Y_IN) * t / DUR + BOB * np.sin(2 * np.pi * t / (DUR * 0.55) + 0.6))
     return x, y, ROLL * np.sin(2 * np.pi * t / (DUR * 0.41) + 2.0)
 print(f"clips {NS} order {[o + 1 for o in ORDER]}, each {[round(s[1], 2) for s in SEG]} s -> {DUR:.2f} s, "
       f"{NF} frames at {FPS} fps; scale {SCALE:.3f} (astronaut about {HEIGHT * H:.0f} px tall), "
       f"speed {abs(X1 - X0) / DUR:.0f} px/s", flush=True)
+_tt = np.linspace(0, DUR, 400); _y = np.array([path(t)[1] for t in _tt])
+_up, _dn = SCALE * (PIV[1] - ext[:, 2].min()), SCALE * (ext[:, 3].max() - PIV[1])
+print(f"vertical: top edge of figure {(_y - _up).min():.0f} .. bottom {(_y + _dn).max():.0f} px of 0 .. {H} (worst case)", flush=True)
 
 def fill(j):
     t = j / FPS
