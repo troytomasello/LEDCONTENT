@@ -1,0 +1,140 @@
+"""Wreckage drift-by overlay (section 4i): a Veo clip of an object tumbling in place on black,
+slid slowly top -> bottom across one screen, entering and leaving fully off-screen.
+
+usage:
+  wreck_drift.py SRC OUT W H [preview=BG.mp4] [matte] [slow=2] [size=0.40] [xc=0.70] [fps=60] [lo= hi=]
+
+  SRC      the Veo clip (object on black, camera locked)
+  preview  composite with Screen over a star flow preview (looped) -> H.264 30 fps, CRF 24
+  matte    (master only) also write OUT with _MATTE before the extension: greyscale matte
+  slow     time stretch of the source (optical-flow in-betweens); the clip lasts src_len * slow
+  size     object height as a fraction of the screen height (OBJ_FRAC = object height / source height)
+  xc       horizontal centre of the source frame, as a fraction of screen width
+Without preview it writes an H.265 10-bit master (fill on black, for a Screen layer).
+"""
+import sys, subprocess, numpy as np, cv2
+sys.path.insert(0, __file__.rsplit("/", 1)[0])
+from enc10 import hevc10, dither10, to16
+
+OBJ_FRAC = 0.67      # the main object's height / source frame height (torn module clip, measured)
+EDGE = 0.08          # soft fade at the source frame's borders (debris touching the edge), fraction of height
+BLACK = 0.018        # source black floor removed (grain at ~1-3/255 would lift a rectangle under Screen)
+PEAK = 0.90          # soft highlight shoulder: output tops out here (LED brightness cap)
+SRC_FPS = 24
+
+args = sys.argv[1:]
+SRC, OUT, W, H = args[0], args[1], int(args[2]), int(args[3])
+kv = dict(a.split("=", 1) for a in args[4:] if "=" in a)
+flags = {a for a in args[4:] if "=" not in a}
+PREVIEW = kv.get("preview")
+SLOW = float(kv.get("slow", 2))
+SIZE = float(kv.get("size", 0.40))
+XC = float(kv.get("xc", 0.70))
+FPS = int(kv.get("fps", 30 if PREVIEW else 60))
+
+# ---- source frames, scaled to their size on screen
+fh = SIZE / OBJ_FRAC * H                      # source frame height in screen px
+probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-of", "csv=p=0", SRC], capture_output=True, text=True).stdout.strip().split(",")
+sw, sh = int(probe[0]), int(probe[1])
+k = fh / sh
+tw, th = int(round(sw * k)), int(round(sh * k))
+raw = subprocess.run(["ffmpeg", "-v", "error", "-i", SRC, "-an", "-vf", f"scale={tw}:{th}:flags=lanczos",
+                      "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"], capture_output=True).stdout
+fr = np.frombuffer(raw, np.uint16).reshape(-1, th, tw, 3)
+N = len(fr)
+
+# border fade (smooth) so debris isn't sliced by the frame edge
+e = max(2.0, EDGE * th)
+yy, xx = np.mgrid[0:th, 0:tw].astype(np.float32)
+d = np.minimum(np.minimum(xx, tw - 1 - xx), np.minimum(yy, th - 1 - yy)) / e
+s = np.clip(d, 0, 1); edge = (s * s * (3 - 2 * s))[..., None]
+
+
+def grade(f):
+    f = np.clip((f - BLACK) / (1 - BLACK), 0, None)
+    knee = 0.75                                   # linear below, soft shoulder to PEAK above
+    over = np.maximum(f - knee, 0)
+    f = np.where(f > knee, knee + (PEAK - knee) * (1 - np.exp(-over / (PEAK - knee))), f)
+    return f * edge
+
+
+src = [None] * N
+def S(i):
+    if src[i] is None:
+        src[i] = grade(fr[i].astype(np.float32) / 65535)
+    return src[i]
+
+# ---- optical-flow in-betweens (as flowloop.py), flow on a half-size grey copy
+dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
+fs = 0.5 if th > 400 else 1.0
+gw, gh = int(tw * fs), int(th * fs)
+def grey(i):
+    g = cv2.resize(fr[i], (gw, gh), interpolation=cv2.INTER_AREA).astype(np.float32).mean(2) / 257
+    return g.astype(np.uint8)
+fcache = {}
+def flows(i):
+    if i not in fcache:
+        fcache.clear()
+        a, b = grey(i), grey(i + 1)
+        fw, bw = dis.calc(a, b, None), dis.calc(b, a, None)
+        if fs != 1:
+            fw = cv2.resize(fw, (tw, th)) / fs; bw = cv2.resize(bw, (tw, th)) / fs
+        fcache[i] = (fw, bw)
+    return fcache[i]
+
+def at(tau):                                       # tau in source frames
+    tau = min(max(tau, 0), N - 1)
+    i = min(int(tau), N - 2); a = float(tau - i)
+    if a < 1e-4: return S(i)
+    if a > 1 - 1e-4: return S(i + 1)
+    fw, bw = flows(i)
+    A = cv2.remap(S(i), xx - a * fw[..., 0], yy - a * fw[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+    B = cv2.remap(S(i + 1), xx - (1 - a) * bw[..., 0], yy - (1 - a) * bw[..., 1], cv2.INTER_LINEAR,
+                  borderMode=cv2.BORDER_CONSTANT)
+    return (1 - a) * A + a * B
+
+# ---- timing and path: frame top goes from -th (fully above) to H (fully below), constant speed
+DUR = (N - 1) / SRC_FPS * SLOW
+NF = int(round(DUR * FPS))
+x0 = XC * W - tw / 2
+
+def fill(j):
+    t = j / FPS
+    obj = at(t / SLOW * SRC_FPS)
+    y0 = -th + (H + th) * (j / (NF - 1))
+    M = np.float32([[1, 0, x0], [0, 1, y0]])
+    return cv2.warpAffine(obj, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+
+lo, hi = int(kv.get("lo", 0)), int(kv.get("hi", NF))
+print(f"source {N} frames {tw}x{th} on screen, {DUR:.2f} s = {NF} frames at {FPS} fps, "
+      f"speed {(H + th) / DUR:.1f} px/s", flush=True)
+
+if PREVIEW:
+    bg = subprocess.Popen(["ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", PREVIEW, "-vf", f"scale={W}:{H},fps={FPS}",
+                           "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], stdout=subprocess.PIPE)
+    enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}",
+                            "-r", str(FPS), "-i", "-", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+                            "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT], stdin=subprocess.PIPE)
+    for j in range(NF):
+        b = np.frombuffer(bg.stdout.read(W * H * 3), np.uint8).reshape(H, W, 3).astype(np.float32) / 255
+        f = fill(j)
+        o = 1 - (1 - b) * (1 - f)
+        enc.stdin.write((np.clip(o, 0, 1) * 255 + .5).astype(np.uint8).tobytes())
+    enc.stdin.close(); enc.wait(); bg.kill()
+else:
+    dith = dither10(H, W)
+    enc = hevc10(W, H, FPS, OUT)
+    menc = None
+    if "matte" in flags:
+        mpath = OUT.rsplit(".", 1)[0] + "_MATTE." + OUT.rsplit(".", 1)[1]
+        menc = hevc10(W, H, FPS, mpath)
+    for j in range(lo, hi):
+        f = fill(j)
+        enc.stdin.write(to16(f + dith * (f > 0)).tobytes())
+        if menc:
+            m = f.max(2, keepdims=True) / PEAK
+            m = np.clip((m - 0.02) / 0.12, 0, 1); m = m * m * (3 - 2 * m)
+            menc.stdin.write(to16(np.repeat(m, 3, 2)).tobytes())
+    enc.stdin.close(); enc.wait()
+    if menc: menc.stdin.close(); menc.wait()

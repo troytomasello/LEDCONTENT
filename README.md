@@ -25,6 +25,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 **Easter-egg overlays (Claude):** one-shot clips on their own layer over the star flow, cloud on black (Add or Screen blend).
 - [x] Nebula ring fly-through, v04 with Troy's Nano Banana rings (39 s): approved 2026-12-02
 - [x] Nebula ring masters: main screen, house left, ceiling, in `masters/nebula_ring/` (rendered 2026-12-02)
+- [ ] Wreckage drift-bys (section 4i): torn module v01 preview (main screen, top to bottom, 30 s) sent 2026-12-09; more Flow clips coming
 - [ ] Confirm with the operator: blend mode for overlays on black (Add or Screen) or alpha
 
 **Helm overlays (Troy):** main screen only, ProRes 4444 with alpha, played as their own layer in disguise.
@@ -168,6 +169,14 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - **Rendering:** `scripts/render_cloud_chunked.py OUTDIR FRAMES1,FRAMES2 A CEIL B` (60-frame chunks, lock files, several workers at once, resumable). Renderer sped up about 4× for the masters: affine warps instead of per-pixel maps, soft layers drawn at half resolution, clip frames decoded once into a memory-mapped `.npy` shared between workers. Main screen about 3–5.5 s per frame; with two workers about 1.6 h for A, then about 50 min for ceiling + house left. **Only one ceiling worker at a time** (two 2160 × 3840 encoders ran out of memory and failed a chunk); a house-left worker can run beside it.
 - **Limit:** the clips are 1924 px wide, so video clouds are soft when they fill the main screen; a Topaz upscale of the clips would fix it.
 
+### 4i. Easter egg 5: wreckage drift-bys (preview v01, 2026-12-09)
+- **Idea (Troy):** Veo clips of space wreckage and debris floating past one window, launched as their own overlay. Simplest version first: one screen (main), top to bottom.
+- **Route that worked:** Veo makes the object **tumbling in place on black** (camera locked, object fully in frame); Claude adds the move. Black is fine for bright, side-lit objects; green screen isn't needed. Letting Veo do the crossing itself was discussed but gives no control over speed, direction or a clean exit. Prompt rules: pure black background, no stars/nebula, object well inside the frame, hard white key from one side plus soft fill on the shadow side (dark areas go see-through under Screen), no sparks/smoke/flare/motion blur, very slow motion; extend to about 15 s.
+- **First source:** `source/wreckage/WRECK_torn_module_1920x1080_24fps_15s.mp4` (Troy's Flow clip: torn white cylindrical module with loose debris, tumbling gently forward counterclockwise; 1080p, 24 fps, 14.9 s, 358 frames; background close to black, debris touches the frame edges throughout).
+- **`scripts/wreck_drift.py`:** scales the clip so the module is `size` × screen height (`OBJ_FRAC = 0.67` = module / source frame height, measured), fades the source frame's borders (`EDGE`), removes the black floor (`BLACK`), soft shoulder to 0.90 (`PEAK`), stretches time by `slow` with DIS optical-flow in-betweens (as `flowloop.py`), and slides it at constant speed from fully above to fully below the screen. `xc` = horizontal centre. Master: fill on black, H.265 10-bit, for a **Screen** layer (Screen rather than Add: Add clips the white hull over bright nebula); `matte` also writes a greyscale `_MATTE` file in case the operator can mask with it. True alpha (ProRes 4444 / HAP Alpha / NotchLC) can be made from the same render if asked.
+- **v01 preview:** `size=0.40 xc=0.70 slow=2` → 29.75 s, about 82 px/s at 4K (the source's length sets the slowest drift: a longer Flow extend, or a higher `slow` with more interpolation risk, makes it slower). `previews/WRECK_DRIFT_v01_A_PREVIEW_1280x512.mp4` (Screen over the star flow). Masters not rendered; waiting on Troy's notes. Under Screen the dark interior of the torn end shows the nebula through it.
+- **More prompts given to Troy (2026-12-09):** damaged 70s satellite with gold foil, torn solar array, abandoned 70s capsule, small debris cluster. Each new clip: measure `OBJ_FRAC`, then the same script.
+
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
@@ -265,10 +274,11 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
    - **frame rate:** the operator floated 30 fps on 2026-11-14, but Troy chose to **stay at 60 fps for now**. If 30 is confirmed, the options are to re-render at 30 fps (about 1.5 h, cleanest; set `FPS` in `render2.py`, `render_ceiling.py` and `lava.py`) or to keep every other frame of the 60 fps masters (about 20 min, gives the same frames since all motion is periodic, with one extra encode generation).
 4. **Warp-speed full-room idea:** one 3D star tunnel rendered per surface so the streaks continue across all screens and the ceiling. Needs screen geometry from C4D (OBJ/FBX) and the ceiling map. Alternative: one 360° equirectangular loop that disguise maps spatially.
 5. **Ice cloud field overlay:** done (v04 masters 2026-12-08).
-5. **Nebula ring overlay:** done (v04 masters 2026-12-02). Still to confirm with the operator: Screen or Add blend on its own layer. Real room geometry (B's physical length vs the ceiling) would fine-tune the side-screen speed.
-6. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
+6. **Nebula ring overlay:** done (v04 masters 2026-12-02). Still to confirm with the operator: Screen or Add blend on its own layer. Real room geometry (B's physical length vs the ceiling) would fine-tune the side-screen speed.
+7. **Wreckage drift-bys (section 4i):** v01 preview of the torn module sent 2026-12-09; waiting on Troy's notes and more Flow clips.
+8. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
    - **Distant space station (section 4f):** in planning. Waiting on Troy: build route (Claude blockout vs C4D render), path (A only, or A then house left), and station style (wheel or modular). Ask the operator whether a matte file can mask an overlay on black.
-7. **Possible next steps:**
+9. **Possible next steps:**
    - an After Effects `.jsx` setup (layered Turbulent Displace with Cycle Evolution, exact comps, render queue)
    - a GLSL shader for TouchDesigner or Notch for live fractal clouds
    - Notch running live on disguise as an "infinite" option
