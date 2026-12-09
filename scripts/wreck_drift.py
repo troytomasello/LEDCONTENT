@@ -96,12 +96,22 @@ kclose = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, int(9 * px) | 1),)
 KLO, KHI = float(kv.get("klo", 0.02)), float(kv.get("khi", 0.12))
 THR = float(kv.get("thr", 0.035))
 CHOKE = float(kv.get("choke", 0))
+#  SOLID    which shapes get the solid (hole-filled) silhouette: all (v03), module (only the largest shape,
+#           so dark bits inside loose debris stay see-through) or none (brightness key only: every pure black
+#           area goes clear, including the module's torn-open interior)
+SOLID = kv.get("solid", "all")
 kchoke = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(1, int(2 * CHOKE * px) | 1),) * 2) if CHOKE > 0 else None
 def matte(g):
     l = g.max(2)
     soft = np.clip((l - KLO) / (KHI - KLO), 0, 1); soft = soft * soft * (3 - 2 * soft)
     hard = (l > THR).astype(np.uint8)
     hard = cv2.morphologyEx(hard, cv2.MORPH_CLOSE, kclose)
+    if SOLID == "none":
+        return soft
+    if SOLID == "module":
+        n, lab, st, _ = cv2.connectedComponentsWithStats(hard, connectivity=8)
+        if n > 1:
+            hard = (lab == 1 + int(np.argmax(st[1:, cv2.CC_STAT_AREA]))).astype(np.uint8)
     solid = binary_fill_holes(hard).astype(np.uint8)
     if kchoke is not None:
         solid = cv2.erode(solid, kchoke)
