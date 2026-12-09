@@ -2,7 +2,7 @@
 slid slowly top -> bottom across one screen, entering and leaving fully off-screen.
 
 usage:
-  wreck_drift.py SRC OUT W H [preview=BG.mp4] [matte] [slow=1] [size=0.40] [start=0.58] [aim=1,1] [fps=60] [lo= hi=]
+  wreck_drift.py SRC OUT W H [preview=BG.mp4] [matte] [slow=1] [size=0.40] [start=0.58] [aim=1,1] [spin=3] [comp=over|screen] [fps=60] [lo= hi=]
 
   SRC      the Veo clip (object on black, camera locked)
   preview  composite with Screen over a star flow preview (looped) -> H.264 30 fps, CRF 24
@@ -13,9 +13,16 @@ usage:
   aim      a point (fractions of width, height) the straight path heads toward; 1,1 = bottom-right corner.
            The path starts with the frame fully above the screen and ends when it is fully off the bottom
            or the right edge, at constant speed over the clip.
-Without preview it writes an H.265 10-bit master (fill on black, for a Screen layer).
+  spin     gentle in-screen 2D rotation, degrees per second (positive = counterclockwise), about the frame centre
+  comp     preview composite: over (solid, uses the matte; default) or screen (no matte, see-through)
+Without preview it writes an H.265 10-bit master: fill premultiplied on black (works on its own with Screen);
+`matte` also writes the matching greyscale matte for a solid (over) composite in disguise.
+
+Matte: a soft brightness key for debris and edges, plus a solid silhouette (threshold, closed, holes filled)
+so the hull and its dark torn-open interior stay opaque instead of showing the stars through.
 """
 import sys, subprocess, numpy as np, cv2
+from scipy.ndimage import binary_fill_holes
 sys.path.insert(0, __file__.rsplit("/", 1)[0])
 from enc10 import hevc10, dither10, to16
 
@@ -34,6 +41,8 @@ SLOW = float(kv.get("slow", 1))
 SIZE = float(kv.get("size", 0.40))
 START = float(kv.get("start", 0.58))
 AIM = [float(v) for v in kv.get("aim", "1,1").split(",")]
+SPIN = float(kv.get("spin", 3))
+COMP = kv.get("comp", "over")
 FPS = int(kv.get("fps", 30 if PREVIEW else 60))
 
 # ---- source frames, scaled to their size on screen
@@ -59,14 +68,27 @@ def grade(f):
     f = np.clip((f - BLACK) / (1 - BLACK), 0, None)
     knee = 0.75                                   # linear below, soft shoulder to PEAK above
     over = np.maximum(f - knee, 0)
-    f = np.where(f > knee, knee + (PEAK - knee) * (1 - np.exp(-over / (PEAK - knee))), f)
-    return f * edge
+    return np.where(f > knee, knee + (PEAK - knee) * (1 - np.exp(-over / (PEAK - knee))), f)
+
+
+px = th / 1080 * 1.0                              # one source pixel in working pixels
+kclose = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (max(3, int(9 * px) | 1),) * 2)
+def matte(g):
+    l = g.max(2)
+    soft = np.clip((l - 0.02) / 0.10, 0, 1); soft = soft * soft * (3 - 2 * soft)
+    hard = (l > 0.035).astype(np.uint8)
+    hard = cv2.morphologyEx(hard, cv2.MORPH_CLOSE, kclose)
+    solid = binary_fill_holes(hard).astype(np.float32)
+    solid = cv2.GaussianBlur(solid, (0, 0), max(0.6, 1.2 * px))
+    return np.maximum(soft, solid)
 
 
 src = [None] * N
-def S(i):
+def S(i):                                          # premultiplied RGB + alpha, border-faded
     if src[i] is None:
-        src[i] = grade(fr[i].astype(np.float32) / 65535)
+        g = grade(fr[i].astype(np.float32) / 65535)
+        a = matte(g)[..., None]
+        src[i] = np.concatenate([np.minimum(g, a), a], 2) * edge
     return src[i]
 
 # ---- optical-flow in-betweens (as flowloop.py), flow on a half-size grey copy
@@ -101,20 +123,24 @@ def at(tau):                                       # tau in source frames
 # ---- timing and path: straight line, constant speed, from fully above the top edge to fully off-screen
 DUR = (N - 1) / SRC_FPS * SLOW
 NF = int(round(DUR * FPS))
-P0 = np.array([START * W, -th / 2])                       # frame centre at entry (bottom edge touches the top)
-dv = np.array([AIM[0] * W, AIM[1] * H]) - P0          # centre line passes through the aim point
+# radius (about the frame centre) that holds all visible content in any frame, at any rotation
+_r = np.hypot(xx - tw / 2, yy - th / 2)
+R = max(float(_r[S(i)[..., 3] > 0.004].max(initial=0)) for i in range(0, N, 12)) + 2
+P0 = np.array([START * W, -R])                              # frame centre at entry (fully above the top)
+dv = np.array([AIM[0] * W, AIM[1] * H]) - P0               # centre line passes through the aim point
 dv /= np.linalg.norm(dv)
 # distance until the frame is fully off the bottom (or fully off the right/left side)
-cands = [(H + th - 0) / dv[1] if dv[1] > 0 else np.inf]
-if dv[0] > 0: cands.append((W + tw / 2 - P0[0]) / dv[0])
-if dv[0] < 0: cands.append((-tw / 2 - P0[0]) / dv[0])
+cands = [(H + 2 * R) / dv[1] if dv[1] > 0 else np.inf]
+if dv[0] > 0: cands.append((W + R - P0[0]) / dv[0])
+if dv[0] < 0: cands.append((-R - P0[0]) / dv[0])
 DIST = min(cands)
 
-def fill(j):
+def fill(j):                                                # -> premultiplied RGB + alpha on the screen
     t = j / FPS
     obj = at(t / SLOW * SRC_FPS)
     c = P0 + dv * DIST * (j / (NF - 1))
-    M = np.float32([[1, 0, c[0] - tw / 2], [0, 1, c[1] - th / 2]])
+    M = cv2.getRotationMatrix2D((tw / 2, th / 2), SPIN * (t - DUR / 2), 1.0)
+    M[:, 2] += c - np.array([tw / 2, th / 2])
     return cv2.warpAffine(obj, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
 
 lo, hi = int(kv.get("lo", 0)), int(kv.get("hi", NF))
@@ -129,8 +155,8 @@ if PREVIEW:
                             "-pix_fmt", "yuv420p", "-movflags", "+faststart", OUT], stdin=subprocess.PIPE)
     for j in range(NF):
         b = np.frombuffer(bg.stdout.read(W * H * 3), np.uint8).reshape(H, W, 3).astype(np.float32) / 255
-        f = fill(j)
-        o = 1 - (1 - b) * (1 - f)
+        f = fill(j); rgb, a = f[..., :3], f[..., 3:]
+        o = b * (1 - a) + rgb if COMP == "over" else 1 - (1 - b) * (1 - rgb)
         enc.stdin.write((np.clip(o, 0, 1) * 255 + .5).astype(np.uint8).tobytes())
     enc.stdin.close(); enc.wait(); bg.kill()
 else:
@@ -141,11 +167,9 @@ else:
         mpath = OUT.rsplit(".", 1)[0] + "_MATTE." + OUT.rsplit(".", 1)[1]
         menc = hevc10(W, H, FPS, mpath)
     for j in range(lo, hi):
-        f = fill(j)
-        enc.stdin.write(to16(f + dith * (f > 0)).tobytes())
+        f = fill(j); rgb, a = f[..., :3], f[..., 3:]
+        enc.stdin.write(to16(rgb + dith * (rgb > 0)).tobytes())
         if menc:
-            m = f.max(2, keepdims=True) / PEAK
-            m = np.clip((m - 0.02) / 0.12, 0, 1); m = m * m * (3 - 2 * m)
-            menc.stdin.write(to16(np.repeat(m, 3, 2)).tobytes())
+            menc.stdin.write(to16(np.repeat(a, 3, 2)).tobytes())
     enc.stdin.close(); enc.wait()
     if menc: menc.stdin.close(); menc.wait()
