@@ -2,14 +2,17 @@
 slid slowly top -> bottom across one screen, entering and leaving fully off-screen.
 
 usage:
-  wreck_drift.py SRC OUT W H [preview=BG.mp4] [matte] [slow=2] [size=0.40] [xc=0.70] [fps=60] [lo= hi=]
+  wreck_drift.py SRC OUT W H [preview=BG.mp4] [matte] [slow=1] [size=0.40] [start=0.58] [aim=1,1] [fps=60] [lo= hi=]
 
   SRC      the Veo clip (object on black, camera locked)
   preview  composite with Screen over a star flow preview (looped) -> H.264 30 fps, CRF 24
   matte    (master only) also write OUT with _MATTE before the extension: greyscale matte
   slow     time stretch of the source (optical-flow in-betweens); the clip lasts src_len * slow
   size     object height as a fraction of the screen height (OBJ_FRAC = object height / source height)
-  xc       horizontal centre of the source frame, as a fraction of screen width
+  start    horizontal centre of the source frame as it enters (fully above the top edge), fraction of width
+  aim      a point (fractions of width, height) the straight path heads toward; 1,1 = bottom-right corner.
+           The path starts with the frame fully above the screen and ends when it is fully off the bottom
+           or the right edge, at constant speed over the clip.
 Without preview it writes an H.265 10-bit master (fill on black, for a Screen layer).
 """
 import sys, subprocess, numpy as np, cv2
@@ -27,9 +30,10 @@ SRC, OUT, W, H = args[0], args[1], int(args[2]), int(args[3])
 kv = dict(a.split("=", 1) for a in args[4:] if "=" in a)
 flags = {a for a in args[4:] if "=" not in a}
 PREVIEW = kv.get("preview")
-SLOW = float(kv.get("slow", 2))
+SLOW = float(kv.get("slow", 1))
 SIZE = float(kv.get("size", 0.40))
-XC = float(kv.get("xc", 0.70))
+START = float(kv.get("start", 0.58))
+AIM = [float(v) for v in kv.get("aim", "1,1").split(",")]
 FPS = int(kv.get("fps", 30 if PREVIEW else 60))
 
 # ---- source frames, scaled to their size on screen
@@ -94,21 +98,28 @@ def at(tau):                                       # tau in source frames
                   borderMode=cv2.BORDER_CONSTANT)
     return (1 - a) * A + a * B
 
-# ---- timing and path: frame top goes from -th (fully above) to H (fully below), constant speed
+# ---- timing and path: straight line, constant speed, from fully above the top edge to fully off-screen
 DUR = (N - 1) / SRC_FPS * SLOW
 NF = int(round(DUR * FPS))
-x0 = XC * W - tw / 2
+P0 = np.array([START * W, -th / 2])                       # frame centre at entry (bottom edge touches the top)
+dv = np.array([AIM[0] * W, AIM[1] * H]) - P0          # centre line passes through the aim point
+dv /= np.linalg.norm(dv)
+# distance until the frame is fully off the bottom (or fully off the right/left side)
+cands = [(H + th - 0) / dv[1] if dv[1] > 0 else np.inf]
+if dv[0] > 0: cands.append((W + tw / 2 - P0[0]) / dv[0])
+if dv[0] < 0: cands.append((-tw / 2 - P0[0]) / dv[0])
+DIST = min(cands)
 
 def fill(j):
     t = j / FPS
     obj = at(t / SLOW * SRC_FPS)
-    y0 = -th + (H + th) * (j / (NF - 1))
-    M = np.float32([[1, 0, x0], [0, 1, y0]])
+    c = P0 + dv * DIST * (j / (NF - 1))
+    M = np.float32([[1, 0, c[0] - tw / 2], [0, 1, c[1] - th / 2]])
     return cv2.warpAffine(obj, M, (W, H), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
 
 lo, hi = int(kv.get("lo", 0)), int(kv.get("hi", NF))
 print(f"source {N} frames {tw}x{th} on screen, {DUR:.2f} s = {NF} frames at {FPS} fps, "
-      f"speed {(H + th) / DUR:.1f} px/s", flush=True)
+      f"path {DIST:.0f} px at {np.degrees(np.arctan2(dv[1], dv[0])):.0f} deg, speed {DIST / DUR:.1f} px/s", flush=True)
 
 if PREVIEW:
     bg = subprocess.Popen(["ffmpeg", "-v", "error", "-stream_loop", "-1", "-i", PREVIEW, "-vf", f"scale={W}:{H},fps={FPS}",
