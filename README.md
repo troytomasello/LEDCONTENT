@@ -28,6 +28,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - [x] Wreckage drift-by 1, torn module (section 4i): v03 approved, masters in `masters/wreck_drift/` (fill + matte, 15 s; ProRes 4444 via `MAKE_PRORES_ALPHA.bat`), 2026-12-09
 - [ ] More wreckage drift-bys: waiting on Troy's Flow clips
 - [x] Floating helmet (section 4j): 9:16 portrait clip (1080 × 1920), rises bottom to top in 20 s, tumbling, never touches the sides; v02 masters in `masters/helmet_float/` (fill + matte; ProRes 4444 via `MAKE_PRORES_ALPHA.bat`), 2026-12-09
+- [ ] Floating astronaut (section 4k): house left, small (about 35% of B's height), right to left, 34.5 s, three clips chained; v01 preview sent 2026-12-09
 - [ ] Confirm with the operator: blend mode for overlays on black (Add or Screen) or alpha
 
 **Helm overlays (Troy):** main screen only, ProRes 4444 with alpha, played as their own layer in disguise.
@@ -191,6 +192,13 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - **v02 (Troy: v01 far too big, wants about 15% of that):** new `size` setting = fraction of the largest size that fits the margins; `size=0.15` → scale 0.132, helmet up to 90 px wide in the 720 px frame (about 12.5% of the width), columns used 294–426, rise about 70 px/s at 720 × 1280 (105 px/s at 1080 × 1920), 20 s. Sway (±3.5% of W) and rock (±5°) unchanged, so the sway is now large relative to the helmet. `previews/HELMET_FLOAT_v02_size15_9x16_PREVIEW_720x1280.mp4`. At this size the source has detail to spare (shown at about 0.2× source size in a 1080-wide master).
 - **Masters (v02, 2026-12-09):** `masters/helmet_float/HELMET_FLOAT_9x16_1080x1920_v02_20s_60fps_HEVC10.mp4` (fill, premultiplied on black, 4.5 MB) and `..._HEVC10_MATTE.mp4` (matte, 2.6 MB), 1200 frames at 60 fps. Command: `helmet_float.py SRC OUT 1080 1920 size=0.15 matte` (about 4 min). At 1080 wide: scale 0.197, helmet up to 135 px wide, rise about 105 px/s. **ProRes 4444 with alpha:** double-click `MAKE_PRORES_ALPHA.bat` (or `bash scripts/make_prores_alpha.sh`), output `prores_alpha/helmet_float/..._PRORES4444_STRAIGHT.mov`. Tested here with the .sh: 99 MB, 1200 frames, alpha 0 → 1.0, first and last frames fully clear, helmet within columns 420–640 of 0–1079 over the whole clip; about 2 min on 2 cores. Playback: a ProRes alpha layer the operator can place and scale anywhere on A or B (the 9:16 frame on B at full height is 324 × 576, so the helmet would be about 40 px wide there).
 
+### 4k. Easter egg 7: floating astronaut (preview v01, 2026-12-09)
+- **Idea (Troy):** an astronaut gently floating, small, across house left (B).
+- **Sources:** `source/astronaut/ASTRO_float_greenscreen_clip{1,2,3}_1920x1080_24fps_7.9s.mp4` (Troy's clips, **green screen**, 190 frames each). All three start and end on the same pose, so they chain in any order (end → start jump 1.8–2.4, the same as a clip looping onto itself). Each eases in over its first ~0.75 s and slows almost to a stop over the last ~1.5 s.
+- **`scripts/astro_float.py`** (new; keying as `helmet_float.py`): chains the clips in `order` (default 1,2,3,1,2), plays the last `tail` = 1.5 s of each at `tailspeed` = 2× (Troy's idea) and the first `head` = 0.75 s at `headspeed` = 2× too, speed changes eased over 0.5 s; each join is a `bridge` = 0.2 s optical-flow morph from one clip's last frame to the next one's first (at first it was one frame and measured as a hop). Size by `height` (astronaut height / H, median over the clips; 0.35 = about 202 px on B); slow bob (`bob` 0.05 H) and rock (`roll` ±4°); crosses right → left (`ltr` to flip) from fully off-screen to fully off-screen over the whole chain. `measure` prints the astronaut's in-place motion per frame (for checking joins without watching).
+- **Measured (v01 settings):** each clip lasts 6.91 s → 34.5 s, about 114 px/s on B at full res (40 px/s in the preview). In-place motion: median 3.7, 95th percentile 6.4; joins peak 2.9–5.5 (no hop), but each join still has a slower second (1.1–1.9), from the clips' own easing.
+- **v01 preview:** `previews/ASTRO_FLOAT_v01_B_PREVIEW_1280x202.mp4` (solid over the B star flow preview). Masters not rendered; waiting on Troy's notes. Master plan: B 3648 × 576, 60 fps, fill + `_MATTE` (`matte` flag) for `MAKE_PRORES_ALPHA.bat`, as the helmet.
+
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
@@ -259,6 +267,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 | `pillars_flow.py` / `porthole.py` | Rejected procedural Pillars loops | Kept for reference. |
 | `flowloop.py` | Flow clip to loop | See section 7. |
 | `helmet_float.py` | Green-screen tumble loop floated bottom → top through a portrait frame (section 4j) | `helmet_float.py SRC OUT W H [preview=BG] [test=t,..] [dur=20] [margin=0.06] [sway=0.035] [roll=5] [size=1] [slow=1] [prores [premult]] [matte] [lo= hi=]` (v02: `size=0.15`) |
+| `astro_float.py` | Green-screen clips chained and floated across a screen (section 4k) | `astro_float.py OUT W H clips=A,B,C [order=1,2,3,1,2] [height=0.35] [y= bob= roll=] [tail=1.5 tailspeed=2 head=0.75 headspeed=2 bridge=0.2] [preview=BG] [test=..] [measure] [matte] [prores] [ltr]` |
 | `nebula_ring.py` | Nebula ring fly-through overlay for A, B and the ceiling (section 4e) | `nebula_ring.py OUT A/B/CEIL/CEILMAP W H [preview] [test times=..] [alpha]`, or `OUT allscreens BG_A BG_B BG_CEIL` for the review comp. Timing and assumed room geometry are constants at the top. |
 | `wreck_drift.py` / `make_prores_alpha.sh` | Wreckage drift-by overlay (section 4i); fill + matte → ProRes 4444 with alpha | `wreck_drift.py SRC OUT W H [preview=BG] [matte] [prores] [size= start= aim= spin= slow=]`; Windows: `MAKE_PRORES_ALPHA.bat` |
 | `enc10.py` | Shared H.265 10-bit encoder used by `render2.py`, `render_ceiling.py` and `lava.py` | Renderers send 16-bit RGB frames. |
@@ -293,6 +302,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 6. **Nebula ring overlay:** done (v04 masters 2026-12-02). Still to confirm with the operator: Screen or Add blend on its own layer. Real room geometry (B's physical length vs the ceiling) would fine-tune the side-screen speed.
 7. **Wreckage drift-bys (section 4i):** torn module v03 approved and mastered 2026-12-09 (fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`); more Flow clips coming.
 7b. **Floating helmet (section 4j):** v02 mastered 2026-12-09 (1080 × 1920, 20 s, fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`).
+7c. **Floating astronaut (section 4k):** v01 preview (house left, 34.5 s, clips 1→2→3→1→2, tails and starts at 2×) sent 2026-12-09; waiting on Troy's notes.
 8. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
    - **Distant space station (section 4f):** in planning. Waiting on Troy: build route (Claude blockout vs C4D render), path (A only, or A then house left), and station style (wheel or modular). Ask the operator whether a matte file can mask an overlay on black.
 9. **Possible next steps:**
