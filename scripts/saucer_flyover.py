@@ -12,6 +12,7 @@ usage:
   A path:  w1=0.75 (saucer width at exit, fraction of W)  yh=0.42 (horizon / vanishing height, fraction of H)
            xh=0.56  drift=-0.06 (sideways drift per unit of on-screen width; negative = toward the left)
   ceiling: dc=1.25 (saucer diameter / ceiling width)  across=0.5  blur=3 (motion-blur sub-frames on the ceiling)
+  speed=1  whole flight faster (1.3 = 30% faster): divides ta, keep, tau, tc, lead and fade (hover motion unchanged)
   slow=1   play the clips slower (optical-flow in-betweens); the side clip ping-pongs so the approach can be any length
   matte / prores [premult] / fps= / lo= hi= / test=t1,t2
 Output on black (premultiplied fill); `matte` also writes the _MATTE file for MAKE_PRORES_ALPHA.bat.
@@ -36,6 +37,8 @@ g = lambda k, d: float(kv.get(k, d))
 TA, KEEP, TAU, TC, LEAD, TAIL, FADE = g("ta", 12), g("keep", 4), g("tau", 0.35), g("tc", 2.6), g("lead", 0.25), g("tail", 0.6), g("fade", 1.5)
 W1, YH, XH, DRIFT = g("w1", 0.75), g("yh", 0.42), g("xh", 0.56), g("drift", -0.06)
 DC, ACROSS, BLUR, SLOW = g("dc", 1.25), g("across", 0.5), int(g("blur", 3)), g("slow", 1)
+SPEED = g("speed", 1.0)                 # whole flight faster (>1) or slower: every flight time divided by it
+TA, KEEP, TAU, TC, LEAD, FADE = TA / SPEED, KEEP / SPEED, TAU / SPEED, TC / SPEED, LEAD / SPEED, FADE / SPEED
 K_LO, K_HI = g("klo", 0.15), g("khi", 0.45)          # backdrop green difference measures about 0.85
 PREVIEW = SCREEN == "preview"
 FPS = int(kv.get("fps", 30 if PREVIEW else 60))
@@ -178,7 +181,7 @@ def frame(j):
 OW, OH = {"A": (W, H), "CEIL": (W, H), "CEILMAP": (2160, 3840)}.get(SCREEN, (1280, 772))
 print(f"{SCREEN}: {DUR:.2f} s = {NF} frames at {FPS} fps; side clip width {side.width:.0f} px, under {under.width:.0f} px; "
       f"A exit width {W1 * 3840:.0f} px at 4K; ceiling crossing {TC} s from {TA - LEAD:.2f} s", flush=True)
-for tt in (0, 4, 8, 10, 11, 11.5, 11.8):
+for tt in [x * TA / 12 for x in (0, 4, 8, 10, 11, 11.5, 11.8)]:
     w, cx, cy = a_state(tt, 3840, 1536); print(f"  A t={tt:5.1f}: width {w:6.0f}px centre ({cx:5.0f},{cy:5.0f}) at 4K", flush=True)
 
 lo, hi = int(kv.get("lo", 0)), int(kv.get("hi", NF))
