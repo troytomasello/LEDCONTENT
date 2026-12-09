@@ -12,6 +12,9 @@ usage:
   sway     gentle side-to-side drift, fraction of W (one slow S across the pass)
   roll     gentle 2D rock, +/- degrees (slow, out of step with the sway)
   slow     tumble slower than the source (optical-flow in-betweens); 1 = source speed
+  xin/xout horizontal centre of the path at the start / end, fraction of W (default 0.5 / 0.5 = straight up);
+           e.g. xin=0.8 xout=0.2 = rises right to left. The margins still hold along the whole path.
+  scale    fixed object scale (overrides size), e.g. to match another version's size exactly
   size     object size as a fraction of the largest that fits inside the margins (1 = fill the width;
            v02 = 0.15). It never crosses the sides at any size <= 1.
   preview  composite over a background clip (looped, scaled to W x H) -> H.264 30 fps, CRF 24
@@ -38,6 +41,7 @@ MARGIN = float(kv.get("margin", 0.06))
 SWAY = float(kv.get("sway", 0.035))
 ROLL = float(kv.get("roll", 5))
 SIZE = float(kv.get("size", 1.0))   # fraction of the largest size that fits the margins
+XIN, XOUT = float(kv.get("xin", 0.5)), float(kv.get("xout", 0.5))
 SLOW = float(kv.get("slow", 1))
 FPS = int(kv.get("fps", 30 if PREVIEW else 60))
 
@@ -149,10 +153,11 @@ for j, t in enumerate(ts):
     th = np.radians(roll(t)); c, s = np.cos(th), np.sin(th)
     X = P[:, 0] * c + P[:, 1] * s; Y = -P[:, 0] * s + P[:, 1] * c                # cv2 rotation (CCW on screen)
     ext[j] = X.min() - 1, X.max() + 1, Y.min() - 1, Y.max() + 1
-half = W / 2 - MARGIN * W
 sw_t = sway(ts)
-FIT = float(min(((half - sw_t) / ext[:, 1]).min(), ((half + sw_t) / -ext[:, 0]).min()))
-SCALE = FIT * SIZE
+cx_t = W * (XIN + (XOUT - XIN) * ts / ts[-1]) + sw_t                             # path centre at each frame
+FIT = float(min(((W - MARGIN * W - cx_t) / ext[:, 1]).min(), ((cx_t - MARGIN * W) / -ext[:, 0]).min()))
+SCALE = float(kv["scale"]) if "scale" in kv else FIT * SIZE
+if SCALE > FIT: print(f"WARNING: scale {SCALE:.3f} is larger than the fit {FIT:.3f}: it will cross the margins", flush=True)
 Y0 = H + SCALE * -ext[:, 2].min() + 2           # pivot when the object is fully below the bottom
 Y1 = -SCALE * ext[:, 3].max() - 2               # pivot when fully above the top
 print(f"scale {SCALE:.3f} = {SIZE} x fit {FIT:.3f} (object up to {SCALE * (ext[:,1]-ext[:,0]).max():.0f} px wide in {W}), "
@@ -162,7 +167,7 @@ print(f"scale {SCALE:.3f} = {SIZE} x fit {FIT:.3f} (object up to {SCALE * (ext[:
 def fill(j):
     t = j / FPS
     obj = at(t / SLOW * SRC_FPS)
-    cx = W / 2 + sway(t); cy = Y0 + (Y1 - Y0) * (j / (NF - 1))
+    cx = W * (XIN + (XOUT - XIN) * j / (NF - 1)) + sway(t); cy = Y0 + (Y1 - Y0) * (j / (NF - 1))
     M = cv2.getRotationMatrix2D((float(PIV[0]), float(PIV[1])), roll(t), SCALE)
     M[:, 2] += np.array([cx, cy]) - PIV
     out = cv2.warpAffine(obj, M, (W, H), flags=cv2.INTER_CUBIC, borderMode=cv2.BORDER_CONSTANT)
