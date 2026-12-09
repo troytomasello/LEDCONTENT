@@ -17,6 +17,8 @@ usage:
   comp     preview composite: over (solid, uses the matte; default) or screen (no matte, see-through)
 Without preview it writes an H.265 10-bit master: fill premultiplied on black (works on its own with Screen);
 `matte` also writes the matching greyscale matte for a solid (over) composite in disguise.
+`prores` instead writes one ProRes 4444 .mov with alpha (10-bit 4:4:4 + 16-bit alpha), straight
+(unpremultiplied) colour by default; add `premult` for premultiplied colour.
 
 Matte: a soft brightness key for debris and edges, plus a solid silhouette (threshold, closed, holes filled)
 so the hull and its dark torn-open interior stay opaque instead of showing the stars through.
@@ -52,9 +54,22 @@ probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-sh
 sw, sh = int(probe[0]), int(probe[1])
 k = fh / sh
 tw, th = int(round(sw * k)), int(round(sh * k))
-raw = subprocess.run(["ffmpeg", "-v", "error", "-i", SRC, "-an", "-vf", f"scale={tw}:{th}:flags=lanczos",
-                      "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"], capture_output=True).stdout
-fr = np.frombuffer(raw, np.uint16).reshape(-1, th, tw, 3)
+# decode once to a memory-mapped file (a full-res clip is several GB in RAM)
+import os, tempfile
+cache = os.path.join(tempfile.gettempdir(), f"wreck_{os.path.basename(SRC)}_{tw}x{th}.u16")
+nfr = int(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-count_packets", "-show_entries",
+                          "stream=nb_read_packets", "-of", "csv=p=0", SRC], capture_output=True, text=True).stdout)
+fsz = th * tw * 3 * 2
+if not (os.path.exists(cache) and os.path.getsize(cache) == nfr * fsz):
+    dec = subprocess.Popen(["ffmpeg", "-v", "error", "-i", SRC, "-an", "-vf", f"scale={tw}:{th}:flags=lanczos",
+                            "-f", "rawvideo", "-pix_fmt", "rgb48le", "-"], stdout=subprocess.PIPE)
+    with open(cache + ".part", "wb") as fo:
+        while True:
+            b = dec.stdout.read(fsz)
+            if len(b) < fsz: break
+            fo.write(b)
+    dec.wait(); os.replace(cache + ".part", cache)
+fr = np.memmap(cache, np.uint16, "r").reshape(-1, th, tw, 3)
 N = len(fr)
 
 # border fade (smooth) so debris isn't sliced by the frame edge
@@ -83,12 +98,14 @@ def matte(g):
     return np.maximum(soft, solid)
 
 
-src = [None] * N
-def S(i):                                          # premultiplied RGB + alpha, border-faded
-    if src[i] is None:
+from collections import OrderedDict
+src = OrderedDict()
+def S(i):                                          # premultiplied RGB + alpha, border-faded (small LRU cache)
+    if i not in src:
         g = grade(fr[i].astype(np.float32) / 65535)
         a = matte(g)[..., None]
         src[i] = np.concatenate([np.minimum(g, a), a], 2) * edge
+        if len(src) > 4: src.popitem(last=False)
     return src[i]
 
 # ---- optical-flow in-betweens (as flowloop.py), flow on a half-size grey copy
@@ -159,6 +176,18 @@ if PREVIEW:
         o = b * (1 - a) + rgb if COMP == "over" else 1 - (1 - b) * (1 - rgb)
         enc.stdin.write((np.clip(o, 0, 1) * 255 + .5).astype(np.uint8).tobytes())
     enc.stdin.close(); enc.wait(); bg.kill()
+elif "prores" in flags:
+    enc = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba64le", "-s", f"{W}x{H}",
+                            "-r", str(FPS), "-i", "-", "-c:v", "prores_ks", "-profile:v", "4", "-vendor", "apl0",
+                            "-alpha_bits", "16", "-pix_fmt", "yuva444p10le",
+                            "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", OUT],
+                           stdin=subprocess.PIPE)
+    for j in range(lo, hi):
+        f = fill(j); rgb, a = f[..., :3], f[..., 3:]
+        if "premult" not in flags:
+            rgb = np.where(a > 1e-3, rgb / np.maximum(a, 1e-3), 0)
+        enc.stdin.write(to16(np.concatenate([rgb, a], 2)).tobytes())
+    enc.stdin.close(); enc.wait()
 else:
     dith = dither10(H, W)
     enc = hevc10(W, H, FPS, OUT)
