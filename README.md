@@ -30,6 +30,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - [x] Floating helmet (section 4j): 9:16 portrait clip (1080 × 1920), rises bottom to top in 20 s, tumbling, never touches the sides; v02 masters in `masters/helmet_float/` (fill + matte; ProRes 4444 via `MAKE_PRORES_ALPHA.bat`), 2026-12-09
 - [x] Floating astronaut (section 4k): house left, small (about 35% of B's height), right to left, 34.5 s, enters high and exits low; v02 masters in `masters/astro_float/` (fill + matte; ProRes 4444 via `MAKE_PRORES_ALPHA.bat`), 2026-12-09
 - [ ] Alien peek (section 4l): two gala aliens rise from the bottom edge, look in, sink away (15.5 s, any edge); v02 preview sent 2026-12-09
+- [ ] Freighter fly-over (section 4m): original 70s freighter from the distance on the main screen, over the front screen and along the ceiling; prompts given 2026-12-09, waiting on Troy's stills/clips
 - [ ] Confirm with the operator: blend mode for overlays on black (Add or Screen) or alpha
 
 **Helm overlays (Troy):** main screen only, ProRes 4444 with alpha, played as their own layer in disguise.
@@ -212,6 +213,13 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 - **v02 preview (Troy: v01 too cropped, the man's hair went out of frame):** the preview now scales the clip so its highest point over the whole clip (source row 276 of 1080, measured from a key of every 3rd frame) sits `toppad` = 4% below the screen's top edge: scale 0.611, frame 1174 × 660, bottom-anchored and centred. Only the preview placement changed; masters always keep the full 16:9 frame, so nothing is cut there. `previews/ALIEN_PEEK_v02_A_PREVIEW_1280x512.mp4`.
 - **disguise placement:** content at any resolution plays, but the default Direct mapping stretches it to the screen. For flexible overlays like this, the operator uses pixel-perfect (or fit) in the Direct mapping, or a Feed mapping, then positions, rotates and scales it; the Video layer's speed property (0.5 = half speed) can retime it, probably with plain frame repeats.
 
+### 4m. Easter egg 9: freighter fly-over (planning, 2026-12-09)
+- **Idea (Troy):** a ship in the spirit of a classic sci-fi tramp freighter comes out of the distance on the main screen, flies straight at the room and over the front screen, then streaks over the ceiling panels. **Not a copy of any film ship:** an original 70s retro freighter (long chunky modular hull, rounded nose with a central bubble cockpit, two big engine nacelles on stubby rear wings, three-fin tail, white/off-white panels with mustard, burnt-orange and teal stripes, amber running lights, turquoise engine discs).
+- **Route proposed (as the wreckage and astronaut: AI makes the object in place, Claude does the flight):** Nano Banana still 1 = three-quarter front view from slightly below, on #00FF00; still 2 = the same ship from directly below, nose right. Flow clip 1 (start frame = still 1) and clip 2 (start frame = still 2): ship hovering in place, locked camera, gentle bob/bank, engines pulsing, flat green. Prompts given 2026-12-09 (no green on the ship, crisp engine discs with no bloom/flare, no motion blur, no stars/smoke, generous margin).
+- **Claude's side (planned):** A: speck slightly above centre (clear of the DJ booth), growing in true perspective (size ∝ 1 / time to arrival, like the nebula ring), rising so it leaves through A's top edge at full size; the front-to-underside change of view happens at that edge. Ceiling: the underside clip slides fast along the strips upstage → downstage (same direction as the ceiling star flow), timed to continue A's exit; engine glow and a short streak added procedurally if wanted. House left not involved unless Troy asks. About 12–15 s. Delivery as the other solid overlays: fill + `_MATTE` per screen for `MAKE_PRORES_ALPHA.bat`.
+- **Alternative offered:** one Flow clip of the whole approach (tiny ship far away flies at a locked camera and passes overhead out of the top edge) gives natural perspective but less control of timing and a harder hand-off to the ceiling.
+- **Status:** waiting on Troy's stills/clips. Files to come: `scripts/freighter_flyover.py`, `masters/freighter_flyover/`, `previews/FREIGHTER_FLYOVER_*`.
+
 ## 5. Current deliverables (all 24 s, 60 fps, **H.265 10-bit** (`_HEVC10`), in `masters/`)
 | Look | Screens | Folder | Details |
 |---|---|---|---|
@@ -316,6 +324,7 @@ Clickable version, which Troy ticks off: [Space Party LED: Content Checklist](ht
 7. **Wreckage drift-bys (section 4i):** torn module v03 approved and mastered 2026-12-09 (fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`); more Flow clips coming.
 7b. **Floating helmet (section 4j):** v02 mastered 2026-12-09 (1080 × 1920, 20 s, fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`).
 7c. **Floating astronaut (section 4k):** v02 mastered 2026-12-09 (house left 3648 × 576, 34.5 s, fill + matte; ProRes 4444 built locally with `MAKE_PRORES_ALPHA.bat`).
+7d. **Freighter fly-over (section 4m):** prompts given 2026-12-09 (two Nano Banana stills on green + two hovering Flow clips); waiting on Troy's sources.
 8. **More Easter eggs (ideas):** Sputnik-style satellite, tumbling 70s capsule, floating astronaut; the same one-scene-three-windows setup works for them.
    - **Distant space station (section 4f):** in planning. Waiting on Troy: build route (Claude blockout vs C4D render), path (A only, or A then house left), and station style (wheel or modular). Ask the operator whether a matte file can mask an overlay on black.
 9. **Possible next steps:**
